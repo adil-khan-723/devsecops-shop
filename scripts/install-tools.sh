@@ -63,13 +63,17 @@ COSIGN_SHA256="318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"
 GO_VERSION="1.27.4"
 GO_SHA256="7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
 
+# hadolint: Dockerfile linter, used by pre-commit and for reviews (added P1.9).
+HADOLINT_VERSION="2.15.1"
+HADOLINT_SHA256="c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507"
+
 # pre-commit is a Python tool, installed from PyPI with pipx (its own isolated
 # virtualenv). The version is pinned, and PyPI never lets a published file be
 # replaced. Its dependencies are resolved at install time, which is acceptable
 # for a local developer tool.
 PRE_COMMIT_VERSION="4.7.0"
 
-ALL_TOOLS=(aws terraform kubectl helm kind argocd gh yq pre-commit trivy cosign go)
+ALL_TOOLS=(aws terraform kubectl helm kind argocd gh yq pre-commit trivy cosign go hadolint)
 
 # Where things get installed. Overridable, e.g. to test in a throwaway folder.
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
@@ -257,6 +261,17 @@ install_go() {
   ok "installed $BIN_DIR/go (files in $GO_INSTALL_DIR)"
 }
 
+install_hadolint() {
+  already hadolint "$HADOLINT_VERSION" hadolint --version && return 0
+  # hadolint publishes no checksum file. The hash above is the SHA-256 that
+  # GitHub recorded when the file was uploaded (the "digest" field in the
+  # releases API), cross-checked against a fresh download.
+  local f="$TMP/hadolint"
+  download "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64" "$f"
+  verify "$f" "$HADOLINT_SHA256"
+  install_bin "$f" hadolint
+}
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -268,7 +283,7 @@ print_versions() {
     gh "$GH_VERSION"             yq "$YQ_VERSION" \
     pre-commit "$PRE_COMMIT_VERSION" \
     trivy "$TRIVY_VERSION"       cosign "$COSIGN_VERSION" \
-    go "$GO_VERSION"
+    go "$GO_VERSION"             hadolint "$HADOLINT_VERSION"
 }
 
 check_prerequisites() {

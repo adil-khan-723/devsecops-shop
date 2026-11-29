@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Current phase** | Phase 1, in progress |
-| **Next task** | P1.2 payments service (Claude), then Oggy writes the payments Dockerfile from the reference (P1.9, interleaved) |
+| **Next task** | Oggy writes `services/payments/Dockerfile` + `.dockerignore` from the reference; Claude reviews. Meanwhile Claude: P1.3 products |
 | **AWS staging state** | **DOWN** (never created) |
 | **Persistent AWS stack (bootstrap)** | not created |
 | **Spend so far** | $0 |
@@ -47,7 +47,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` skipped (with rea
 - [ ] P1.6 frontend
 - [ ] P1.7 DB bootstrap SQL
 - [ ] P1.8 docker-compose stack
-- [ ] P1.9 Dockerfiles hardened
+- [~] P1.9 Dockerfiles hardened (payments: reference given in chat and tested, waiting for Oggy's version)
 
 **Phase 2: CI security gates**
 - [ ] P2.1 pr.yml
@@ -120,6 +120,7 @@ _Initial decisions are in PROJECT_GOAL.md §13. Add new or changed decisions her
 | Date | Decision | Why |
 |---|---|---|
 | 2026-11-29 | **Local tool versions (P0.1):** aws-cli 2.42.5, terraform 1.17.2, kubectl 1.37.3, helm 4.3.2, kind 0.33.0 (default node v1.37.0), argocd 3.6.3, gh 2.106.0, yq 4.54.3, pre-commit 4.7.0, trivy 0.76.2, cosign 3.1.6. Already on the machine: Ubuntu 26.04, git 2.53, Docker 29.10 + Compose v5.8, Python 3.14 | Latest stable on 2026-11-29. EKS standard support is currently 1.37 and 1.36, so kubectl 1.37 is within the ±1 skew of both kind and EKS |
+| 2026-11-29 | **Go image bases:** build `golang:1.27.4-trixie`, runtime `gcr.io/distroless/static-debian13:nonroot`, both pinned by digest. hadolint 2.15.1 (installer + pre-commit `hadolint` system hook, not `hadolint-docker`, which pulls `:latest`) | Reference image: 20.7 MB, UID 65532, no shell, 0 High/Critical CVEs |
 | 2026-11-29 | **payments stack:** Go 1.27.4 (added to `install-tools.sh`, pinned + checksum), `prometheus/client_golang` v1.25.0 as the only direct dependency. Module `github.com/adil-khan-723/devsecops-shop/services/payments` | Latest stable. Stdlib HTTP (Go 1.22+ method routing) keeps dependencies minimal |
 | 2026-11-29 | **GitHub repo hardening dropped (Oggy's decision):** no rulesets, no extra security settings; both repos stay at GitHub defaults. Skipped P0.3, P2.3 (Scorecard), P2.6 (required checks). DevSecOps focus = cloud, deployment and app CI/CD. Still in place: GitHub's own defaults for new public repos (secret scanning + push protection), PR checks (report only), the Trivy gate in `main.yml`, Kyverno signature enforcement | Oggy wants the effort on cloud, deployment and the pipeline, not on repo administration. Trade-off: a red PR can still be merged, so the deploy-side gates are what actually stop bad images |
 | 2026-11-29 | **Working split changed (Oggy's request, refined the same day):** Oggy writes Dockerfiles, compose, CI/CD workflows, Terraform and all Kubernetes files himself, from a reference version Claude explains in chat; Claude then reviews his version. Claude does everything else: app code, repo/git work (commits, pushes, GitHub setup, pre-commit, Dependabot), docs and `scripts/` | Oggy wants to learn by writing the deployment parts himself and not deal with repo matters. Updated in CLAUDE.md and PROJECT_GOAL |

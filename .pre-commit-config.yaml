@@ -4,8 +4,7 @@
 #   pre-commit autoupdate --freeze   upgrade hooks and re-pin them to commit SHAs
 #
 # More hooks are added together with the files they check:
-#   hadolint (Dockerfiles, P1.9), actionlint (workflows, P2.1),
-#   terraform fmt + tflint (Terraform, P4.2).
+#   actionlint (workflows, P2.1), terraform fmt + tflint (Terraform, P4.2).
 
 minimum_pre_commit_version: "4.0.0"
 
@@ -26,3 +25,11 @@ repos:
       - id: check-yaml
       - id: end-of-file-fixer
       - id: trailing-whitespace
+
+  # 3. Dockerfiles: lint every Dockerfile (unpinned images, root user, bad RUN habits).
+  #    Uses the hadolint binary from scripts/install-tools.sh (pinned + checksum),
+  #    not the "hadolint-docker" hook, which would pull an unpinned :latest image.
+  - repo: https://github.com/hadolint/hadolint
+    rev: 2eece55955ced00200be9729e9728cb7dacca505  # frozen: v2.15.1
+    hooks:
+      - id: hadolint
