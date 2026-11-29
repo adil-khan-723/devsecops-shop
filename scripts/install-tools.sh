@@ -59,17 +59,22 @@ TRIVY_SHA256="bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"
 COSIGN_VERSION="3.1.6"
 COSIGN_SHA256="318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"
 
+# Go toolchain: builds and tests the payments service (added 2026-11-29, P1.2).
+GO_VERSION="1.27.4"
+GO_SHA256="7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+
 # pre-commit is a Python tool, installed from PyPI with pipx (its own isolated
 # virtualenv). The version is pinned, and PyPI never lets a published file be
 # replaced. Its dependencies are resolved at install time, which is acceptable
 # for a local developer tool.
 PRE_COMMIT_VERSION="4.7.0"
 
-ALL_TOOLS=(aws terraform kubectl helm kind argocd gh yq pre-commit trivy cosign)
+ALL_TOOLS=(aws terraform kubectl helm kind argocd gh yq pre-commit trivy cosign go)
 
 # Where things get installed. Overridable, e.g. to test in a throwaway folder.
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 AWS_INSTALL_DIR="${AWS_INSTALL_DIR:-$HOME/.local/aws-cli}"
+GO_INSTALL_DIR="${GO_INSTALL_DIR:-$HOME/.local/go}"
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -236,6 +241,22 @@ install_cosign() {
   install_bin "$f" cosign
 }
 
+install_go() {
+  already go "go$GO_VERSION " go version && return 0
+  # Checksums: https://go.dev/dl/?mode=json ("sha256" of the linux-amd64 archive)
+  local f="$TMP/go.tar.gz"
+  download "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" "$f"
+  verify "$f" "$GO_SHA256"
+  tar -xzf "$f" -C "$TMP"
+  # Replace any older Go completely: mixing two versions' files breaks the toolchain.
+  rm -rf "${GO_INSTALL_DIR:?}"
+  mkdir -p "$(dirname "$GO_INSTALL_DIR")"
+  mv "$TMP/go" "$GO_INSTALL_DIR"
+  ln -sf "$GO_INSTALL_DIR/bin/go" "$BIN_DIR/go"
+  ln -sf "$GO_INSTALL_DIR/bin/gofmt" "$BIN_DIR/gofmt"
+  ok "installed $BIN_DIR/go (files in $GO_INSTALL_DIR)"
+}
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -246,7 +267,8 @@ print_versions() {
     kind "$KIND_VERSION"         argocd "$ARGOCD_VERSION" \
     gh "$GH_VERSION"             yq "$YQ_VERSION" \
     pre-commit "$PRE_COMMIT_VERSION" \
-    trivy "$TRIVY_VERSION"       cosign "$COSIGN_VERSION"
+    trivy "$TRIVY_VERSION"       cosign "$COSIGN_VERSION" \
+    go "$GO_VERSION"
 }
 
 check_prerequisites() {

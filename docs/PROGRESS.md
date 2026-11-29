@@ -40,7 +40,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` skipped (with rea
 
 **Phase 1: App on docker-compose**
 - [x] P1.1 OpenAPI contract (`api/openapi.yaml` public, 7 routes; `api/internal.yaml` internal, 4 routes. Parsed with yq, all `$ref`s resolve. A full spec validator via `pipx run` was blocked by the permission check; add an OpenAPI lint step to `pr.yml` in P2.1)
-- [ ] P1.2 payments (Go)
+- [x] P1.2 payments (Go): `/internal/charge` (deterministic, so idempotent without state), health/ready/metrics, JSON logs, request ID, graceful shutdown, `healthcheck` subcommand. 93.8% test coverage, race-free. (P1.5's shared behaviour is done here except OTel tracing)
 - [ ] P1.3 products (Node)
 - [ ] P1.4 orders (Python)
 - [ ] P1.5 shared service behavior (auth modes, OTel, logs, request ID)
@@ -120,6 +120,7 @@ _Initial decisions are in PROJECT_GOAL.md §13. Add new or changed decisions her
 | Date | Decision | Why |
 |---|---|---|
 | 2026-11-29 | **Local tool versions (P0.1):** aws-cli 2.42.5, terraform 1.17.2, kubectl 1.37.3, helm 4.3.2, kind 0.33.0 (default node v1.37.0), argocd 3.6.3, gh 2.106.0, yq 4.54.3, pre-commit 4.7.0, trivy 0.76.2, cosign 3.1.6. Already on the machine: Ubuntu 26.04, git 2.53, Docker 29.10 + Compose v5.8, Python 3.14 | Latest stable on 2026-11-29. EKS standard support is currently 1.37 and 1.36, so kubectl 1.37 is within the ±1 skew of both kind and EKS |
+| 2026-11-29 | **payments stack:** Go 1.27.4 (added to `install-tools.sh`, pinned + checksum), `prometheus/client_golang` v1.25.0 as the only direct dependency. Module `github.com/adil-khan-723/devsecops-shop/services/payments` | Latest stable. Stdlib HTTP (Go 1.22+ method routing) keeps dependencies minimal |
 | 2026-11-29 | **GitHub repo hardening dropped (Oggy's decision):** no rulesets, no extra security settings; both repos stay at GitHub defaults. Skipped P0.3, P2.3 (Scorecard), P2.6 (required checks). DevSecOps focus = cloud, deployment and app CI/CD. Still in place: GitHub's own defaults for new public repos (secret scanning + push protection), PR checks (report only), the Trivy gate in `main.yml`, Kyverno signature enforcement | Oggy wants the effort on cloud, deployment and the pipeline, not on repo administration. Trade-off: a red PR can still be merged, so the deploy-side gates are what actually stop bad images |
 | 2026-11-29 | **Working split changed (Oggy's request, refined the same day):** Oggy writes Dockerfiles, compose, CI/CD workflows, Terraform and all Kubernetes files himself, from a reference version Claude explains in chat; Claude then reviews his version. Claude does everything else: app code, repo/git work (commits, pushes, GitHub setup, pre-commit, Dependabot), docs and `scripts/` | Oggy wants to learn by writing the deployment parts himself and not deal with repo matters. Updated in CLAUDE.md and PROJECT_GOAL |
 | 2026-11-29 | Tools install to `~/.local/bin` without sudo, with **SHA-256 hashes pinned in the script**. AWS CLI hash recorded after verifying its PGP signature (key FB5D…475C, expires 2027-07-01); Terraform's from a HashiCorp-signed SHA256SUMS | Same principle as SHA-pinning Actions: a re-tagged or tampered release (e.g. the Trivy compromise, March 2026) can't slip in. No sudo = least privilege |
