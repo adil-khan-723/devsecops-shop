@@ -208,6 +208,18 @@ Sessions so far: 2026-11-28 → 29 (Lessons 1, 1b–1e, the checkpoint and its r
   - `/healthz` = "process alive" (liveness, never checks dependencies); `/readyz` = "can serve traffic" (readiness, checks DB/Redis). Kubernetes and the ALB use them differently.
   - Every response carries `X-Request-Id`, and every error uses one `Error` shape that includes it.
 
+## 17. The payments service and its Dockerfile (P1.2 + P1.9, 2026-11-29)
+- **Graceful shutdown:** on SIGTERM the service (1) reports *not ready* so traffic stops arriving, (2) waits a few seconds for that to propagate, (3) finishes in-flight requests, then exits 0. Without it, every deploy drops requests mid-flight.
+- **Fail fast on bad config:** a typo like `PAYMENTS_FAILURE_RATE=2` stops the service at startup with a clear message (a crash loop you notice), instead of odd behaviour later.
+- **Idempotent without state:** the charge ID is derived from the order ID, so a retry gets the same answer from any replica.
+- **Multi-stage build:** stage 1 has the full Go toolchain (~800 MB) and builds the binary. Stage 2 copies **only the binary** into a tiny runtime image. The compiler, source code and caches never ship.
+- **Layer caching:** copy `go.mod`/`go.sum` and download dependencies *before* copying the code, so code edits rebuild in seconds.
+- **Distroless:** no shell, no package manager, no `curl`. An attacker who gets code execution has no tools to work with, and there are far fewer packages to have CVEs. Trade-off: you can't `docker exec … sh` into it to debug.
+- **Pin base images by digest** (`@sha256:…`). A tag like `:nonroot` can be re-pointed to a different image tomorrow; a digest can't. Same idea as pinning Actions by SHA.
+- **`USER 65532:65532`, numeric:** Kubernetes `runAsNonRoot` can only verify a number, not a name like `nonroot`.
+- **`.dockerignore` as an allowlist** (`*` then `!` the needed files): nothing unexpected (`.env`, notes, keys) can end up in the build context or a layer.
+- **Exec form** (`ENTRYPOINT ["/payments"]`, JSON array): the binary is PID 1 and receives SIGTERM directly. Shell form (`ENTRYPOINT /payments`) would need a shell, which distroless doesn't have, and would swallow the signal.
+
 ---
 
 ## Misconceptions corrected (keep an eye on these)
