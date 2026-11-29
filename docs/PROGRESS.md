@@ -8,11 +8,11 @@
 | Field | Value |
 |---|---|
 | **Current phase** | Phase 1, in progress |
-| **Next task** | Oggy writes `services/payments/Dockerfile` + `.dockerignore` from the reference; Claude reviews. Meanwhile Claude: P1.3 products |
+| **Next task** | P1.9 (payments): Oggy writes `services/payments/Dockerfile` + `.dockerignore` (handoff under Known issues); Claude reviews and commits. Then P1.3 products. One step at a time, nothing in parallel |
 | **AWS staging state** | **DOWN** (never created) |
 | **Persistent AWS stack (bootstrap)** | not created |
 | **Spend so far** | $0 |
-| **Last updated** | 2026-11-29 (Phase 0 done; P1.1 done) |
+| **Last updated** | 2026-11-29 (P1.2 done; P1.9 payments Dockerfile handed to Oggy) |
 
 ## Values to fill in (non-secret; never put secrets here)
 
@@ -120,18 +120,24 @@ _Initial decisions are in PROJECT_GOAL.md §13. Add new or changed decisions her
 | Date | Decision | Why |
 |---|---|---|
 | 2026-11-29 | **Local tool versions (P0.1):** aws-cli 2.42.5, terraform 1.17.2, kubectl 1.37.3, helm 4.3.2, kind 0.33.0 (default node v1.37.0), argocd 3.6.3, gh 2.106.0, yq 4.54.3, pre-commit 4.7.0, trivy 0.76.2, cosign 3.1.6. Already on the machine: Ubuntu 26.04, git 2.53, Docker 29.10 + Compose v5.8, Python 3.14 | Latest stable on 2026-11-29. EKS standard support is currently 1.37 and 1.36, so kubectl 1.37 is within the ±1 skew of both kind and EKS |
-| 2026-11-29 | **Go image bases:** build `golang:1.27.4-trixie`, runtime `gcr.io/distroless/static-debian13:nonroot`, both pinned by digest. hadolint 2.15.1 (installer + pre-commit `hadolint` system hook, not `hadolint-docker`, which pulls `:latest`) | Reference image: 20.7 MB, UID 65532, no shell, 0 High/Critical CVEs |
+| 2026-11-29 | **Go image bases:** build `golang:1.27.4-trixie@sha256:430985542100b871e108ccc00e8dcc5eef08ca14ee5825e98ebf563d8ffec4ee`, runtime `gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5`. hadolint 2.15.1 (installer + pre-commit `hadolint` system hook, not `hadolint-docker`, which pulls `:latest`) | Reference image: 20.7 MB, UID 65532, no shell, 0 High/Critical CVEs |
 | 2026-11-29 | **payments stack:** Go 1.27.4 (added to `install-tools.sh`, pinned + checksum), `prometheus/client_golang` v1.25.0 as the only direct dependency. Module `github.com/adil-khan-723/devsecops-shop/services/payments` | Latest stable. Stdlib HTTP (Go 1.22+ method routing) keeps dependencies minimal |
 | 2026-11-29 | **GitHub repo hardening dropped (Oggy's decision):** no rulesets, no extra security settings; both repos stay at GitHub defaults. Skipped P0.3, P2.3 (Scorecard), P2.6 (required checks). DevSecOps focus = cloud, deployment and app CI/CD. Still in place: GitHub's own defaults for new public repos (secret scanning + push protection), PR checks (report only), the Trivy gate in `main.yml`, Kyverno signature enforcement | Oggy wants the effort on cloud, deployment and the pipeline, not on repo administration. Trade-off: a red PR can still be merged, so the deploy-side gates are what actually stop bad images |
 | 2026-11-29 | **Working split changed (Oggy's request, refined the same day):** Oggy writes Dockerfiles, compose, CI/CD workflows, Terraform and all Kubernetes files himself, from a reference version Claude explains in chat; Claude then reviews his version. Claude does everything else: app code, repo/git work (commits, pushes, GitHub setup, pre-commit, Dependabot), docs and `scripts/` | Oggy wants to learn by writing the deployment parts himself and not deal with repo matters. Updated in CLAUDE.md and PROJECT_GOAL |
 | 2026-11-29 | Tools install to `~/.local/bin` without sudo, with **SHA-256 hashes pinned in the script**. AWS CLI hash recorded after verifying its PGP signature (key FB5D…475C, expires 2027-07-01); Terraform's from a HashiCorp-signed SHA256SUMS | Same principle as SHA-pinning Actions: a re-tagged or tampered release (e.g. the Trivy compromise, March 2026) can't slip in. No sudo = least privilege |
 
 ## Known issues / open questions
+- **Handoff, P1.9 payments Dockerfile (2026-11-29):** the reference was shown in chat and tested in a scratch copy. By design it is **not in the repo**: Oggy writes `services/payments/Dockerfile` and `.dockerignore`. What the reference contains:
+  - Multi-stage: build on the pinned golang image above. Copy `go.mod go.sum`, then `go mod download && go mod verify` (its own cache layer), then `COPY *.go ./`, then `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/payments .`
+  - Runtime: the pinned distroless image above, `COPY --from=build /out/payments /payments`, `USER 65532:65532` (numeric, for `runAsNonRoot`), `EXPOSE 8080`, `HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 CMD ["/payments", "healthcheck"]`, exec-form `ENTRYPOINT ["/payments"]`
+  - `.dockerignore` allowlist: `*`, `!go.mod`, `!go.sum`, `!*.go`, `*_test.go`
+  - Expected results: hadolint clean; image about 20.7 MB; runs as 65532; no `/bin/sh`; `(healthy)` after ~8 s; the sample charge returns `ch_2ebe81a3606397ad`; `docker stop` logs "shutdown signal received" then "stopped cleanly", exit 0; Trivy 0 High/Critical
+  - Review = hadolint + Trivy image scan + non-root/no-shell check + line-by-line comparison, then Claude commits Oggy's files
 - **SonarQube (asked 2026-11-29):** not in the design. Proposed option: SonarQube Cloud (free for public repos), CI-based analysis in `pr.yml` as a required quality-gate check, with coverage from our unit tests. It would add a second Actions secret (`SONAR_TOKEN`). This is a design change: it needs Oggy's decision, then a decision-log entry and a new task in Phase 2.
 
 ## Session log
 _Newest first. One short entry per session: date, what was done, where we stopped, the AWS state at the end._
 
-- **2026-11-29 (build session 1):** Reality check OK (no repos yet, matches the doc). P0.1: looked up current versions, verified the AWS CLI and Terraform signatures, wrote `scripts/install-tools.sh` (pinned versions + hashes, no sudo), tested it in a sandbox (fresh install, re-run skip, tampered-hash rejection). Oggy ran it: all 11 tools installed. Also: deployment walkthrough, SonarQube question (open), Trivy/SonarQube misconception corrected. Working split set (Oggy: Dockerfiles, CI/CD, Terraform, K8s; Claude: app code + repo/git). Repo hardening dropped (P0.3, P2.3, P2.6). Claude wrote pre-commit config, made first commits, created both repos and pushed. All Phase 0 done-checks pass. Phase 0 checkpoint answered (corrections in LEARNING_NOTES). P1.1 API contract written. Stopped at: P1.2 payments. AWS: nothing created.
+- **2026-11-29 (build session 1):** Reality check OK (no repos yet, matches the doc). P0.1: looked up current versions, verified the AWS CLI and Terraform signatures, wrote `scripts/install-tools.sh` (pinned versions + hashes, no sudo), tested it in a sandbox (fresh install, re-run skip, tampered-hash rejection). Oggy ran it: all 11 tools installed. Also: deployment walkthrough, SonarQube question (open), Trivy/SonarQube misconception corrected. Working split set (Oggy: Dockerfiles, CI/CD, Terraform, K8s; Claude: app code + repo/git). Repo hardening dropped (P0.3, P2.3, P2.6). Claude wrote pre-commit config, made first commits, created both repos and pushed. All Phase 0 done-checks pass. Phase 0 checkpoint answered (corrections in LEARNING_NOTES). P1.1 API contract written. P1.2 payments written and pushed (Go + hadolint added to installer, pinned). Payments Dockerfile reference taught and tested. Stopped at: Oggy writing the payments Dockerfile, in a separate chat; go one step at a time. AWS: nothing created.
 
 - **2026-11-28 → 29:** Questionnaire and teaching sessions (architecture, gateway, credentials, DB/migrations, CDN). Design agreed. Docs written: PROJECT_GOAL, BUILD_PLAN, PROGRESS, LEARNING_NOTES. No code yet. AWS: nothing created.
