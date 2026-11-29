@@ -63,6 +63,10 @@ COSIGN_SHA256="318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"
 GO_VERSION="1.27.4"
 GO_SHA256="7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
 
+# Node.js (current Active LTS, "Lithium"): builds and tests the products service (added P1.3).
+NODE_VERSION="26.13.1"
+NODE_SHA256="518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778"
+
 # hadolint: Dockerfile linter, used by pre-commit and for reviews (added P1.9).
 HADOLINT_VERSION="2.15.1"
 HADOLINT_SHA256="c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507"
@@ -73,12 +77,13 @@ HADOLINT_SHA256="c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c50
 # for a local developer tool.
 PRE_COMMIT_VERSION="4.7.0"
 
-ALL_TOOLS=(aws terraform kubectl helm kind argocd gh yq pre-commit trivy cosign go hadolint)
+ALL_TOOLS=(aws terraform kubectl helm kind argocd gh yq pre-commit trivy cosign go node hadolint)
 
 # Where things get installed. Overridable, e.g. to test in a throwaway folder.
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 AWS_INSTALL_DIR="${AWS_INSTALL_DIR:-$HOME/.local/aws-cli}"
 GO_INSTALL_DIR="${GO_INSTALL_DIR:-$HOME/.local/go}"
+NODE_INSTALL_DIR="${NODE_INSTALL_DIR:-$HOME/.local/node}"
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -261,6 +266,25 @@ install_go() {
   ok "installed $BIN_DIR/go (files in $GO_INSTALL_DIR)"
 }
 
+install_node() {
+  already node "v$NODE_VERSION" node --version && return 0
+  # Checksums: https://nodejs.org/dist/v<v>/SHASUMS256.txt.asc, GPG-signed by a
+  # Node releaser. The hash above was recorded after verifying that signature
+  # against the keys in github.com/nodejs/release-keys (26.13.1 was signed by
+  # 5BE8 A3F6 C8A5 C01D 106C 0AD8 20B1 A390 B168 D356). Do the same when upgrading.
+  local f="$TMP/node.tar.gz"
+  download "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz" "$f"
+  verify "$f" "$NODE_SHA256"
+  tar -xzf "$f" -C "$TMP"
+  # Replace any older Node completely, like Go: never mix two versions' files.
+  rm -rf "${NODE_INSTALL_DIR:?}"
+  mkdir -p "$(dirname "$NODE_INSTALL_DIR")"
+  mv "$TMP/node-v${NODE_VERSION}-linux-x64" "$NODE_INSTALL_DIR"
+  local b
+  for b in node npm npx; do ln -sf "$NODE_INSTALL_DIR/bin/$b" "$BIN_DIR/$b"; done
+  ok "installed $BIN_DIR/node, npm, npx (files in $NODE_INSTALL_DIR)"
+}
+
 install_hadolint() {
   already hadolint "$HADOLINT_VERSION" hadolint --version && return 0
   # hadolint publishes no checksum file. The hash above is the SHA-256 that
@@ -283,7 +307,8 @@ print_versions() {
     gh "$GH_VERSION"             yq "$YQ_VERSION" \
     pre-commit "$PRE_COMMIT_VERSION" \
     trivy "$TRIVY_VERSION"       cosign "$COSIGN_VERSION" \
-    go "$GO_VERSION"             hadolint "$HADOLINT_VERSION"
+    go "$GO_VERSION"             node "$NODE_VERSION" \
+    hadolint "$HADOLINT_VERSION"
 }
 
 check_prerequisites() {
