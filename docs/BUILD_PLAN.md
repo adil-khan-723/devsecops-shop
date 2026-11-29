@@ -55,7 +55,7 @@ How we build the project described in [PROJECT_GOAL.md](PROJECT_GOAL.md). Each p
 
 | ID | Task |
 |---|---|
-| P1.1 | `api/openapi.yaml`: the contract for every route in PROJECT_GOAL §5.1 |
+| P1.1 | `api/openapi.yaml`: the public contract for every gateway route in PROJECT_GOAL §5.1. `api/internal.yaml`: the in-cluster routes (`/internal/charge`, health, metrics) |
 | P1.2 | **payments** (Go): `POST /internal/charge`, `/healthz`, `/readyz`, `/metrics`. Env vars `PAYMENTS_LATENCY_MS` and `PAYMENTS_FAILURE_RATE`. Distroless image, non-root. Unit tests |
 | P1.3 | **products** (Node): CRUD per the contract, Redis cache (60s TTL, cleared on write), JWT verification (issuer from env), admin check from the groups claim, partner catalog endpoint, Flyway migrations + seed data (~20 products). Tests |
 | P1.4 | **orders** (Python FastAPI): create (idempotency key; calls products for prices, then payments) and list/get (own orders only, by JWT `sub`). Migrations. Tests |

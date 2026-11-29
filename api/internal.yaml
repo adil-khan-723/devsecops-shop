@@ -1,0 +1,140 @@
+openapi: 3.1.0
+# The INTERNAL contract: routes that exist only inside the cluster.
+# API Gateway never routes to these, and NetworkPolicy limits who can reach them
+# (payments accepts traffic from orders only).
+info:
+  title: DevSecOps Shop internal API
+  version: 1.0.0
+  description: |
+    Service-to-service and platform routes. Not reachable from the internet.
+    - `POST /internal/charge`: payments service only. Caller: orders.
+    - `/healthz`, `/readyz`, `/metrics`: every service (products, orders, payments).
+
+servers:
+  - url: http://payments:8080
+    description: payments inside the cluster / compose network (the health routes exist on every service)
+
+paths:
+  /internal/charge:
+    post:
+      operationId: charge
+      summary: Charge for an order (mock)
+      description: |
+        Approves or declines. Behaviour is configurable for demos:
+        `PAYMENTS_LATENCY_MS` adds a delay, `PAYMENTS_FAILURE_RATE` (0.0–1.0) makes
+        that fraction of charges fail with 503. `orderId` makes the call idempotent:
+        charging the same order twice returns the first result.
+      parameters:
+        - name: X-Request-Id
+          in: header
+          required: false
+          description: Passed through from orders so the whole request shares one ID.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChargeRequest" }
+      responses:
+        "200":
+          description: Charge processed (approved or declined)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChargeResult" }
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: Simulated failure (PAYMENTS_FAILURE_RATE)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /healthz:
+    get:
+      operationId: healthz
+      summary: Liveness. "The process is running." Never checks dependencies.
+      responses:
+        "200":
+          description: Alive
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /readyz:
+    get:
+      operationId: readyz
+      summary: Readiness. "I can serve traffic now." Checks the service's own dependencies (DB, Redis).
+      responses:
+        "200":
+          description: Ready
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: Not ready (a dependency is down, or shutting down)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /metrics:
+    get:
+      operationId: metrics
+      summary: Prometheus metrics
+      responses:
+        "200":
+          description: Prometheus text format
+          content:
+            text/plain:
+              schema: { type: string }
+
+components:
+  schemas:
+    ChargeRequest:
+      type: object
+      additionalProperties: false
+      required: [orderId, amountCents, currency, customerId]
+      properties:
+        orderId: { type: string, format: uuid }
+        amountCents: { type: integer, minimum: 1 }
+        currency: { type: string, enum: [USD] }
+        customerId:
+          type: string
+          description: The customer's Cognito `sub`
+          maxLength: 128
+
+    ChargeResult:
+      type: object
+      required: [chargeId, orderId, status]
+      properties:
+        chargeId: { type: string }
+        orderId: { type: string, format: uuid }
+        status: { type: string, enum: [approved, declined] }
+        declineReason:
+          type: string
+          description: Present when status is `declined`
+          enum: [insufficient_funds, card_declined]
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, not_ready] }
+        checks:
+          type: object
+          description: Per-dependency result on /readyz, e.g. {"db":"ok","redis":"down"}
+          additionalProperties: { type: string, enum: [ok, down] }
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            requestId: { type: string }

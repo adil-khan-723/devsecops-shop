@@ -7,12 +7,12 @@
 
 | Field | Value |
 |---|---|
-| **Current phase** | Phase 0 done (checkpoint questions pending), Phase 1 next |
-| **Next task** | Phase 0 checkpoint answers, then P1.1 OpenAPI contract (Claude) |
+| **Current phase** | Phase 1, in progress |
+| **Next task** | P1.2 payments service (Claude), then Oggy writes the payments Dockerfile from the reference (P1.9, interleaved) |
 | **AWS staging state** | **DOWN** (never created) |
 | **Persistent AWS stack (bootstrap)** | not created |
 | **Spend so far** | $0 |
-| **Last updated** | 2026-11-29 (Phase 0 done-checks pass) |
+| **Last updated** | 2026-11-29 (Phase 0 done; P1.1 done) |
 
 ## Values to fill in (non-secret; never put secrets here)
 
@@ -31,7 +31,7 @@
 
 Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` skipped (with reason)
 
-**Phase 0: Foundations**
+**Phase 0: Foundations** (done 2026-11-29; checkpoint: Q2 partly right, Q1 and Q3 corrected, see LEARNING_NOTES misconceptions)
 - [x] P0.1 install tools (all 11 at pinned versions in `~/.local/bin`, verified 2026-11-29)
 - [x] P0.2 create repos + local git (both public on GitHub; commits use the noreply email; GitHub defaults confirmed: secret scanning + push protection enabled)
 - [-] P0.3 repo rulesets and security settings (skipped 2026-11-29: Oggy's decision, GitHub repos stay at defaults)
@@ -39,7 +39,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` skipped (with rea
 - [x] P0.5 pre-commit hooks (gitleaks + file hygiene, SHA-pinned; `run --all-files` passes; fake AWS key commit blocked)
 
 **Phase 1: App on docker-compose**
-- [ ] P1.1 OpenAPI contract
+- [x] P1.1 OpenAPI contract (`api/openapi.yaml` public, 7 routes; `api/internal.yaml` internal, 4 routes. Parsed with yq, all `$ref`s resolve. A full spec validator via `pipx run` was blocked by the permission check; add an OpenAPI lint step to `pr.yml` in P2.1)
 - [ ] P1.2 payments (Go)
 - [ ] P1.3 products (Node)
 - [ ] P1.4 orders (Python)
@@ -130,6 +130,6 @@ _Initial decisions are in PROJECT_GOAL.md §13. Add new or changed decisions her
 ## Session log
 _Newest first. One short entry per session: date, what was done, where we stopped, the AWS state at the end._
 
-- **2026-11-29 (build session 1):** Reality check OK (no repos yet, matches the doc). P0.1: looked up current versions, verified the AWS CLI and Terraform signatures, wrote `scripts/install-tools.sh` (pinned versions + hashes, no sudo), tested it in a sandbox (fresh install, re-run skip, tampered-hash rejection). Oggy ran it: all 11 tools installed. Also: deployment walkthrough, SonarQube question (open), Trivy/SonarQube misconception corrected. Working split set (Oggy: Dockerfiles, CI/CD, Terraform, K8s; Claude: app code + repo/git). Repo hardening dropped (P0.3, P2.3, P2.6). Claude wrote pre-commit config, made first commits, created both repos and pushed. All Phase 0 done-checks pass. Stopped at: Phase 0 checkpoint questions. AWS: nothing created.
+- **2026-11-29 (build session 1):** Reality check OK (no repos yet, matches the doc). P0.1: looked up current versions, verified the AWS CLI and Terraform signatures, wrote `scripts/install-tools.sh` (pinned versions + hashes, no sudo), tested it in a sandbox (fresh install, re-run skip, tampered-hash rejection). Oggy ran it: all 11 tools installed. Also: deployment walkthrough, SonarQube question (open), Trivy/SonarQube misconception corrected. Working split set (Oggy: Dockerfiles, CI/CD, Terraform, K8s; Claude: app code + repo/git). Repo hardening dropped (P0.3, P2.3, P2.6). Claude wrote pre-commit config, made first commits, created both repos and pushed. All Phase 0 done-checks pass. Phase 0 checkpoint answered (corrections in LEARNING_NOTES). P1.1 API contract written. Stopped at: P1.2 payments. AWS: nothing created.
 
 - **2026-11-28 → 29:** Questionnaire and teaching sessions (architecture, gateway, credentials, DB/migrations, CDN). Design agreed. Docs written: PROJECT_GOAL, BUILD_PLAN, PROGRESS, LEARNING_NOTES. No code yet. AWS: nothing created.

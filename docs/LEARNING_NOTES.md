@@ -197,6 +197,17 @@ Sessions so far: 2026-11-28 → 29 (Lessons 1, 1b–1e, the checkpoint and its r
 - **Fixer hooks** (end-of-file, trailing whitespace) edit the file and fail the commit. `git add` the fixed file and commit again.
 - **It's local and skippable** (`git commit --no-verify`). That's why it's layer 1 of 3 for secrets: pre-commit (laptop) → GitHub push protection (on by default for new public repos) → Gitleaks in CI.
 
+## 16. The API contract (P1.1, 2026-11-29)
+- **`api/openapi.yaml`** describes every public route: path, method, who may call it, request and response shapes, error codes. **Contract-first:** it's written before the code, and everything else is checked against it (tests, frontend, API Gateway's models and validators, ZAP's API scan).
+- **`api/internal.yaml`** holds the routes that exist only inside the cluster (`/internal/charge`, `/healthz`, `/readyz`, `/metrics`). They're kept apart so ZAP and the gateway never even see them.
+- Design choices worth knowing for later phases:
+  - Prices come from products, **never from the client** (otherwise Oggy could send `priceCents: 1`).
+  - `Idempotency-Key` (a UUID per order) makes a retried `POST /orders` safe: same key → same result, so a double click never charges twice.
+  - Someone else's order returns **404, not 403**, so the API doesn't reveal which order IDs exist.
+  - `additionalProperties: false` rejects unexpected fields (e.g. a client sending `"status": "paid"`).
+  - `/healthz` = "process alive" (liveness, never checks dependencies); `/readyz` = "can serve traffic" (readiness, checks DB/Redis). Kubernetes and the ALB use them differently.
+  - Every response carries `X-Request-Id`, and every error uses one `Error` shape that includes it.
+
 ---
 
 ## Misconceptions corrected (keep an eye on these)
@@ -209,6 +220,9 @@ Sessions so far: 2026-11-28 → 29 (Lessons 1, 1b–1e, the checkpoint and its r
 | "Service accounts mean an attacker can't steal credentials" | An attacker in the pod gets the pod's credentials. They're short-lived, scoped and network-bound, and that's the protection |
 | "A JWT is a session" / "users are in our DB" | A JWT is stateless and self-contained (verified, not looked up). Users are in Cognito, and we store only `sub` |
 | Answering "authentication" without the layer or code | Always give **what** fails, **where** (which component, which logs) and **which status code** |
+| "We pin actions by SHA because we tag our images with the commit SHA" (Phase 0 checkpoint) | Two different things. **Image tag `sha-xxxxxxx`** = *our* image, named after *our* commit, for traceability. **`uses: actions/checkout@<SHA>`** = pinning *someone else's* code to an exact, unchangeable commit, because tags like `@v4` can be moved by whoever controls that repo (tj-actions 2025, Trivy 2026) |
+| ".gitignore (or a vault) stops leaked keys next time" (Phase 0 checkpoint) | Revoke and rotate first: that part was right. Deleting the file doesn't help, because history keeps it and bots scrape GitHub within minutes. Also check CloudTrail for use of the key. `.gitignore` only protects files it names; a key pasted into `config.py` gets committed anyway. The real fix is **no long-lived key at all** (SSO, OIDC, Pod Identity), with Secrets Manager for the secrets that must exist |
+| "Why run Gitleaks in CI if it runs on the laptop?" (didn't know) | The laptop hook is **optional**: `--no-verify` skips it, a fresh clone has no hooks until `pre-commit install`, and edits made in GitHub's web editor never touch your laptop. It only scans staged changes; CI scans the **whole history** on a machine the team controls. Laptop = fast feedback, CI = the consistent check |
 | "Trivy and SonarQube are the main thing in DevSecOps" | They're popular tools for **two categories** (Trivy: dependencies/images/IaC; SonarQube: code quality + SAST). DevSecOps is the **practice** of security at every stage. Many of the biggest wins aren't scanners at all: no long-lived keys, least privilege, signed images, pinning |
 
 ## Clarifications made while writing the design (2026-11-29)

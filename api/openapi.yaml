@@ -1,0 +1,422 @@
+openapi: 3.1.0
+# The PUBLIC contract: every route API Gateway exposes under /api.
+# Internal routes (payments, health, metrics) are in internal.yaml.
+#
+# Who uses this file:
+#   - the services' tests (requests and responses must match it)
+#   - the frontend (what to call, what comes back)
+#   - API Gateway (P6.3): its resources, methods, models and validators mirror it
+#   - OWASP ZAP (P7.3): the API scan reads it to know what to attack
+info:
+  title: DevSecOps Shop API
+  version: 1.0.0
+  description: |
+    Public API of the DevSecOps Shop.
+
+    Conventions:
+    - Money is an integer number of cents (`priceCents: 129900` = 1,299.00).
+    - Every response carries `X-Request-Id`. Quote it when reporting a problem.
+    - Errors always use the `Error` shape, including errors produced by the
+      gateway itself (401, 403, 429).
+
+servers:
+  - url: /api
+    description: Same origin as the frontend (CloudFront in staging, Caddy locally)
+
+tags:
+  - name: products
+  - name: orders
+  - name: partner
+
+security: []   # default: public. Each protected operation declares its own.
+
+paths:
+  /products:
+    get:
+      tags: [products]
+      operationId: listProducts
+      summary: List products (public)
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Case-insensitive search in product names.
+          schema: { type: string, maxLength: 64 }
+      responses:
+        "200":
+          description: The product catalog
+          headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Product" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+    post:
+      tags: [products]
+      operationId: createProduct
+      summary: Add a product (admin only)
+      description: Gateway check is the Lambda authorizer (user must be in group `admin`). The service verifies the JWT and the group again.
+      security:
+        - adminToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProductCreate" }
+      responses:
+        "201":
+          description: Created
+          headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: A product with this id already exists
+          headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /products/{id}:
+    get:
+      tags: [products]
+      operationId: getProduct
+      summary: Get one product (public)
+      parameters:
+        - $ref: "#/components/parameters/ProductId"
+      responses:
+        "200":
+          description: The product
+          headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /orders:
+    get:
+      tags: [orders]
+      operationId: listOrders
+      summary: List the caller's own orders, newest first
+      security:
+        - userToken: ["shop/orders.read"]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: The caller's orders
+          headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Order" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+    post:
+      tags: [orders]
+      operationId: createOrder
+      summary: Place an order and charge for it
+      description: |
+        Prices come from the products service, never from the client.
+
+        **Idempotency:** the client sends a fresh UUID in `Idempotency-Key` for each
+        new order and re-sends the same key on a retry. Same key + same body returns
+        the original result (`Idempotent-Replayed: true`), so a retry never charges
+        twice. Same key + a different body is a 409.
+      security:
+        - userToken: ["shop/orders.write"]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrderCreate" }
+            example:
+              items:
+                - { productId: kb-01, quantity: 1 }
+                - { productId: ms-02, quantity: 2 }
+      responses:
+        "201":
+          description: Order placed and paid
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+            Idempotent-Replayed:
+              description: "`true` when this is the stored result of an earlier request with the same key"
+              schema: { type: boolean }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "402":
+          description: Payment declined. The order is kept with status `payment_declined`.
+          headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: This Idempotency-Key was already used with a different body
+          headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: An item refers to a product that doesn't exist
+          headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "502":
+          description: A dependency (products or payments) returned an error. The order is kept with status `payment_error` if payment was attempted.
+          headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "504":
+          description: A dependency was too slow (e.g. payments). The order is kept with status `payment_error`.
+          headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /orders/{id}:
+    get:
+      tags: [orders]
+      operationId: getOrder
+      summary: Get one of the caller's orders
+      description: Someone else's order returns 404, not 403, so the API doesn't reveal which order IDs exist.
+      security:
+        - userToken: ["shop/orders.read"]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The order
+          headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /partner/catalog:
+    get:
+      tags: [partner]
+      operationId: getPartnerCatalog
+      summary: Catalog feed for partner systems
+      description: |
+        Needs BOTH a client-credentials token (scope `shop/partner.read`) AND an API key.
+        The token proves who the partner is; the API key only selects the usage plan
+        (rate limit and daily quota). An API key alone is never authentication.
+      security:
+        - partnerToken: ["shop/partner.read"]
+          partnerApiKey: []
+      responses:
+        "200":
+          description: The catalog feed
+          headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PartnerCatalog" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+components:
+  securitySchemes:
+    userToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Cognito **access** token from the frontend login (authorization code + PKCE). Checked by the gateway's Cognito authorizer (scopes) and again by the service.
+    adminToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Cognito access token of a user in group `admin`. Checked by the Lambda authorizer and again by the service.
+    partnerToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Cognito access token from the client-credentials grant of the `partner` app client.
+    partnerApiKey:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: API Gateway usage-plan key. Identifies the partner's plan; it is NOT authentication.
+
+  headers:
+    RequestId:
+      description: Unique ID of this request (API Gateway's request ID, or generated by the service if missing). Appears in every log line and trace for the request.
+      schema: { type: string }
+
+  parameters:
+    ProductId:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/ProductIdValue" }
+
+  schemas:
+    ProductIdValue:
+      type: string
+      pattern: "^[a-z0-9]+(-[a-z0-9]+)*$"
+      minLength: 2
+      maxLength: 32
+      examples: [kb-01]
+
+    Product:
+      type: object
+      required: [id, name, description, priceCents, currency]
+      properties:
+        id: { $ref: "#/components/schemas/ProductIdValue" }
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 1000 }
+        priceCents: { type: integer, minimum: 1, maximum: 100000000 }
+        currency: { type: string, enum: [USD] }
+
+    ProductCreate:
+      type: object
+      additionalProperties: false
+      required: [id, name, priceCents]
+      properties:
+        id: { $ref: "#/components/schemas/ProductIdValue" }
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 1000, default: "" }
+        priceCents: { type: integer, minimum: 1, maximum: 100000000 }
+
+    OrderCreate:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [productId, quantity]
+            properties:
+              productId: { $ref: "#/components/schemas/ProductIdValue" }
+              quantity: { type: integer, minimum: 1, maximum: 99 }
+
+    Order:
+      type: object
+      required: [id, status, items, totalCents, currency, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [paid, payment_declined, payment_error]
+        items:
+          type: array
+          items:
+            type: object
+            required: [productId, name, quantity, unitPriceCents, lineTotalCents]
+            properties:
+              productId: { $ref: "#/components/schemas/ProductIdValue" }
+              name: { type: string }
+              quantity: { type: integer, minimum: 1 }
+              unitPriceCents: { type: integer, minimum: 1 }
+              lineTotalCents: { type: integer, minimum: 1 }
+        totalCents: { type: integer, minimum: 1 }
+        currency: { type: string, enum: [USD] }
+        createdAt: { type: string, format: date-time }
+
+    PartnerCatalog:
+      type: object
+      required: [items, generatedAt]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, name, priceCents, currency]
+            properties:
+              id: { $ref: "#/components/schemas/ProductIdValue" }
+              name: { type: string }
+              priceCents: { type: integer }
+              currency: { type: string, enum: [USD] }
+        generatedAt: { type: string, format: date-time }
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code:
+              type: string
+              description: Stable, machine-readable code
+              examples: [VALIDATION_FAILED, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, THROTTLED, PAYMENT_DECLINED, PAYMENT_TIMEOUT, IDEMPOTENCY_CONFLICT, UNKNOWN_PRODUCT]
+            message:
+              type: string
+              description: Short human-readable text. Never contains stack traces, SQL or secrets.
+            requestId: { type: string }
+
+  responses:
+    BadRequest:
+      description: The request failed validation (at the gateway or in the service)
+      headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Missing, expired or invalid token ("who are you?")
+      headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Valid token but not allowed (missing scope or group), blocked by WAF, or an unknown route
+      headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: No such resource (or not yours)
+      headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooManyRequests:
+      description: Throttled by the gateway (rate, burst or daily quota)
+      headers: { X-Request-Id: { $ref: "#/components/headers/RequestId" } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
