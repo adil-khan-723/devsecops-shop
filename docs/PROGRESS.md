@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Current phase** | Phase 1, in progress |
-| **Next task** | P1.3 (products, Node): Claude writes the service + tests; then Oggy writes its Dockerfile (P1.9 continues one service at a time). One step at a time, nothing in parallel |
+| **Next task** | P1.3 step 2 (products: Postgres + Flyway migrations/seed + `GET /api/products`, `GET /api/products/{id}`). Steps 0–1 done. After P1.3, Oggy writes the products Dockerfile (P1.9). One step at a time, nothing in parallel |
 | **AWS staging state** | **DOWN** (never created) |
 | **Persistent AWS stack (bootstrap)** | not created |
 | **Spend so far** | $0 |
@@ -41,7 +41,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` skipped (with rea
 **Phase 1: App on docker-compose**
 - [x] P1.1 OpenAPI contract (`api/openapi.yaml` public, 7 routes; `api/internal.yaml` internal, 4 routes. Parsed with yq, all `$ref`s resolve. A full spec validator via `pipx run` was blocked by the permission check; add an OpenAPI lint step to `pr.yml` in P2.1)
 - [x] P1.2 payments (Go): `/internal/charge` (deterministic, so idempotent without state), health/ready/metrics, JSON logs, request ID, graceful shutdown, `healthcheck` subcommand. 93.8% test coverage, race-free. (P1.5's shared behaviour is done here except OTel tracing)
-- [ ] P1.3 products (Node)
+- [~] P1.3 products (Node). Steps: ~~0 Node in installer~~ · ~~1 skeleton (config, logs, request ID, Error shape, health/ready/metrics, graceful shutdown; 43 tests, 100% lines)~~ · 2 Postgres + Flyway + GET routes · 3 Redis cache · 4 JWT + admin + POST · 5 partner feed
 - [ ] P1.4 orders (Python)
 - [ ] P1.5 shared service behavior (auth modes, OTel, logs, request ID)
 - [ ] P1.6 frontend
@@ -126,8 +126,10 @@ _Initial decisions are in PROJECT_GOAL.md §13. Add new or changed decisions her
 | 2026-11-29 | **Working split changed (Oggy's request, refined the same day):** Oggy writes Dockerfiles, compose, CI/CD workflows, Terraform and all Kubernetes files himself, from a reference version Claude explains in chat; Claude then reviews his version. Claude does everything else: app code, repo/git work (commits, pushes, GitHub setup, pre-commit, Dependabot), docs and `scripts/` | Oggy wants to learn by writing the deployment parts himself and not deal with repo matters. Updated in CLAUDE.md and PROJECT_GOAL |
 | 2026-11-29 | Tools install to `~/.local/bin` without sudo, with **SHA-256 hashes pinned in the script**. AWS CLI hash recorded after verifying its PGP signature (key FB5D…475C, expires 2027-07-01); Terraform's from a HashiCorp-signed SHA256SUMS | Same principle as SHA-pinning Actions: a re-tagged or tampered release (e.g. the Trivy compromise, March 2026) can't slip in. No sudo = least privilege |
 | 2026-11-29 | **Node.js 26.13.1** (Active LTS "Lithium", security release of 2026-11-10; npm 11.20.0) added to `install-tools.sh`, installed under `~/.local/node`. Hash taken from `SHASUMS256.txt.asc` after verifying its GPG signature against `github.com/nodejs/release-keys` (signer 5BE8…D356) | Current Active LTS on 2026-11-29 (nodejs.org release index). Tested: fresh install, re-run skip, tampered-hash rejection |
+| 2026-11-29 | **products stack:** Fastify 5.12.8 + prom-client 15.1.3 (both latest, exact versions, `npm audit` 0). ESM JavaScript, Node's built-in test runner. `.npmrc`: `save-exact`, `ignore-scripts`, `engine-strict`. Fastify's Ajv set to `removeAdditional: false`, `coerceTypes: false`; `text/plain` parser removed | Fastify validates bodies against JSON Schema (matches the contract) and logs JSON via pino. Its defaults would silently strip unknown fields and convert types, which contradicts the contract's `additionalProperties: false`. `ignore-scripts` blocks the install-script route npm worms use |
 
 ## Known issues / open questions
+- **payments: unknown routes return Go's plain-text `404 page not found`** (and 405 for a wrong method), not the contract's JSON `Error` shape. Found 2026-11-29 while comparing with products. Small fix in `server.go` (catch-all handler); do it in P1.5 (shared behaviour).
 - **SonarQube (asked 2026-11-29):** not in the design. Proposed option: SonarQube Cloud (free for public repos), CI-based analysis in `pr.yml` as a required quality-gate check, with coverage from our unit tests. It would add a second Actions secret (`SONAR_TOKEN`). This is a design change: it needs Oggy's decision, then a decision-log entry and a new task in Phase 2.
 
 ## Session log

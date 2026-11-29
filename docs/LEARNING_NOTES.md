@@ -227,6 +227,14 @@ Sessions so far: 2026-11-28 → 29 (Lessons 1, 1b–1e, the checkpoint and its r
 - **How `.dockerignore` is read:** for each file, every line is checked top to bottom and the **last matching line wins**. `*` excludes everything, `!` lines make exceptions, a later line can exclude again (`*_test.go`). Tested: 15 files in the folder (including a fake `.env`) → only 7 reach Docker. It must sit at the **root of the build context** (the `.` in `docker build .`, here `services/payments/`); a `.dockerignore` anywhere else is ignored, and `COPY go.mod` looks in the context too.
 - **`go build -o /out/payments .`:** `.` is the input (all Go files in this folder; the compiler finds `func main()` itself, so no entry file is named), `-o` is the output **file**.
 
+## 18. The products service skeleton (P1.3 steps 0–1, 2026-11-29)
+- **Same behaviour, different language:** products (Node/Fastify) has exactly what payments has: fail-fast config, JSON logs with the same field names, request ID, one `Error` shape, `/healthz` `/readyz` `/metrics` with the same metric names, the three-step graceful shutdown, a `healthcheck` subcommand. One dashboard and one runbook then work for every service.
+- **`.npmrc ignore-scripts=true`:** npm packages can run code at install time (`postinstall`). That's how npm worms spread (Shai-Hulud, 2025): one hijacked package runs on every machine that installs it. Blocking install scripts closes that route; `npm test`/`npm start` still work. `save-exact=true` writes `1.2.3`, not `^1.2.3`.
+- **`package-lock.json` = Node's `go.sum`** (exact versions + `integrity` hashes). `npm install` changes it (on the laptop); `npm ci` only follows it and fails if it doesn't match `package.json` (in Docker and CI).
+- **Framework defaults can contradict your contract. Test them.** Fastify by default silently *removes* unknown fields and *converts* `"100"` → `100`. Our contract says reject both. Fixed with Ajv `removeAdditional: false`, `coerceTypes: false`, and a test for each. It also parses `text/plain` by default; removed, so non-JSON gets 415.
+- **Listen on `0.0.0.0` in containers.** Fastify defaults to `localhost`, which inside a container means "only from inside this container": `docker run -p 8080:8080` would connect to nothing. (Go's `:8080` already means all interfaces.)
+- **Error messages to the caller are fixed strings;** the details (stack, SQL, values) go only to the log, tagged with the request ID. A test proves a crash containing `password=…` never reaches the response body.
+
 ---
 
 ## Misconceptions corrected (keep an eye on these)
