@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import Fastify, { LogController } from 'fastify';
+import { createVerifier, remoteKeys } from './auth.js';
 import { createCache, watchRedis } from './cache.js';
 import { sendError } from './errors.js';
 import { loggerOptions } from './logger.js';
@@ -39,8 +40,17 @@ const CLIENT_ERRORS = {
  * @param {{ ready: boolean }} [opts.state]  readiness flag, flipped by main.js
  * @param {import('node:stream').Writable} [opts.logStream]  tests capture logs here
  * @param {number} [opts.readinessTimeoutMs]  how long /readyz waits for the database
+ * @param {Function} [opts.tokenKeys]  public keys for JWTs; default: fetched from JWT_JWKS_URL
  */
-export function buildApp({ config, pool, redis = null, state = { ready: false }, logStream, readinessTimeoutMs = 1000 }) {
+export function buildApp({
+  config,
+  pool,
+  redis = null,
+  state = { ready: false },
+  logStream,
+  readinessTimeoutMs = 1000,
+  tokenKeys = remoteKeys(config.auth.jwksUrl),
+}) {
   const metrics = createMetrics();
 
   const app = Fastify({
@@ -122,7 +132,8 @@ export function buildApp({ config, pool, redis = null, state = { ready: false },
   const cache = createCache({ client: redis, ttlSeconds: config.cacheTtlSeconds, counter: metrics.cache, log: app.log });
 
   healthRoutes(app, { state, metrics, readinessTimeoutMs, pingDb: () => pool.query('SELECT 1') });
-  productRoutes(app, { repo: productsRepo(pool), cache });
+  const verify = createVerifier({ issuer: config.auth.issuer, clientIds: config.auth.clientIds, keys: tokenKeys });
+  productRoutes(app, { repo: productsRepo(pool), cache, verify });
 
   return app;
 }

@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { ConfigError, loadConfig, parsePort } from '../src/config.js';
 
-const PW = { DB_PASSWORD: 'pw' }; // the one required setting
+// The settings without a default.
+const AUTH = { JWT_ISSUER: 'https://issuer.test/pool', JWT_CLIENT_IDS: 'frontend-client' };
+const PW = { ...AUTH, DB_PASSWORD: 'pw' };
 
 describe('loadConfig', () => {
   it('uses defaults for everything except the password', () => {
@@ -92,28 +94,28 @@ describe('the database password (a secret)', () => {
   };
 
   it('is required', () => {
-    assert.throws(() => loadConfig({}), /DB_PASSWORD_FILE or DB_PASSWORD must be set/);
+    assert.throws(() => loadConfig(AUTH), /DB_PASSWORD_FILE or DB_PASSWORD must be set/);
   });
 
   it('can come from a file, like a mounted Kubernetes/Docker secret', () => {
-    const cfg = loadConfig({ DB_PASSWORD_FILE: file('pw1', 's3cret\n') });
+    const cfg = loadConfig({ ...AUTH, DB_PASSWORD_FILE: file('pw1', 's3cret\n') });
     assert.equal(cfg.db.password, 's3cret', 'one trailing newline is removed');
   });
 
   it('keeps everything else in the file exactly', () => {
-    assert.equal(loadConfig({ DB_PASSWORD_FILE: file('pw2', ' a b \n\n') }).db.password, ' a b \n');
+    assert.equal(loadConfig({ ...AUTH, DB_PASSWORD_FILE: file('pw2', ' a b \n\n') }).db.password, ' a b \n');
   });
 
   it('rejects setting both, so it is never unclear which one is used', () => {
     assert.throws(
-      () => loadConfig({ DB_PASSWORD: 'x', DB_PASSWORD_FILE: file('pw3', 'y') }),
+      () => loadConfig({ ...AUTH, DB_PASSWORD: 'x', DB_PASSWORD_FILE: file('pw3', 'y') }),
       /set DB_PASSWORD_FILE or DB_PASSWORD, not both/,
     );
   });
 
   it('fails clearly when the file is missing or empty', () => {
-    assert.throws(() => loadConfig({ DB_PASSWORD_FILE: join(dir, 'nope') }), /DB_PASSWORD_FILE: cannot read ".*nope" \(ENOENT\)/);
-    assert.throws(() => loadConfig({ DB_PASSWORD_FILE: file('empty', '\n') }), /DB_PASSWORD_FILE: ".*empty" is empty/);
+    assert.throws(() => loadConfig({ ...AUTH, DB_PASSWORD_FILE: join(dir, 'nope') }), /DB_PASSWORD_FILE: cannot read ".*nope" \(ENOENT\)/);
+    assert.throws(() => loadConfig({ ...AUTH, DB_PASSWORD_FILE: file('empty', '\n') }), /DB_PASSWORD_FILE: ".*empty" is empty/);
   });
 
   it('never appears in the error messages', () => {
@@ -150,6 +152,32 @@ describe('the Redis cache settings', () => {
       () => loadConfig({ ...PW, REDIS_HOST: 'r', REDIS_PASSWORD: 'p', REDIS_PORT: 'x' }),
       /REDIS_PORT must be 1-65535/,
     );
+  });
+});
+
+describe('who issues the tokens we accept', () => {
+  it('JWT_ISSUER and JWT_CLIENT_IDS are required', () => {
+    assert.throws(() => loadConfig({ DB_PASSWORD: 'x', JWT_CLIENT_IDS: 'a' }), /JWT_ISSUER must be set/);
+    assert.throws(() => loadConfig({ DB_PASSWORD: 'x', JWT_ISSUER: 'https://i.test' }), /JWT_CLIENT_IDS must list at least one/);
+    assert.throws(() => loadConfig({ ...PW, JWT_CLIENT_IDS: ' , ' }), /JWT_CLIENT_IDS must list at least one/);
+  });
+
+  it("defaults the JWKS URL to Cognito's location", () => {
+    assert.equal(loadConfig(PW).auth.jwksUrl, 'https://issuer.test/pool/.well-known/jwks.json');
+    assert.equal(loadConfig({ ...PW, JWT_ISSUER: 'https://issuer.test/pool/' }).auth.jwksUrl, 'https://issuer.test/pool/.well-known/jwks.json');
+  });
+
+  it('takes an explicit JWKS URL and a list of client IDs', () => {
+    const { auth } = loadConfig({ ...PW, JWT_JWKS_URL: 'http://idp:8080/default/jwks', JWT_CLIENT_IDS: 'frontend, partner' });
+    assert.equal(auth.jwksUrl, 'http://idp:8080/default/jwks');
+    assert.deepEqual([...auth.clientIds], ['frontend', 'partner']);
+  });
+
+  it('rejects anything that is not an http(s) URL', () => {
+    for (const bad of ['not a url', 'ftp://x.test', 'file:///etc/passwd']) {
+      assert.throws(() => loadConfig({ ...PW, JWT_ISSUER: bad }), /JWT_ISSUER must be an http\(s\) URL/);
+      assert.throws(() => loadConfig({ ...PW, JWT_JWKS_URL: bad }), /JWT_JWKS_URL must be an http\(s\) URL/);
+    }
   });
 });
 

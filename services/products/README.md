@@ -2,13 +2,15 @@
 
 Product catalog service (Node.js 26 LTS, Fastify). Public reads, admin writes, and a partner catalog feed. Contract: [`api/openapi.yaml`](../../api/openapi.yaml) (public routes, under `/api`) and [`api/internal.yaml`](../../api/internal.yaml) (health and metrics).
 
-> **Status (P1.3, step 3 of 5):** shared behaviour, Postgres (Flyway migrations, 20 seed products), the public read routes and the Redis cache. Next: JWT checks + `POST /api/products`, the partner feed.
+> **Status:** P1.3 complete. Still to come in P1.5: OpenTelemetry tracing and IAM database auth for RDS.
 
 ## Routes
 | Route | Purpose |
 |---|---|
 | `GET /api/products` | List products, sorted by name. `?q=` searches names (case-insensitive, max 64 chars) |
 | `GET /api/products/{id}` | One product, or 404 `NOT_FOUND` |
+| `POST /api/products` | **Admin only** (group `admin`). Adds a product: 201 + `Location`, 409 `PRODUCT_EXISTS` if the ID is taken. Clears the cache |
+| `GET /api/partner/catalog` | **Partner systems** (scope `shop/partner.read`, a client-credentials token). `{items: [{id, name, priceCents, currency}], generatedAt}` |
 | `GET /healthz` | Liveness: the process is running (never checks the database) |
 | `GET /readyz` | Readiness: send me traffic (503 while starting, shutting down, or while Postgres doesn't answer within 1 s) |
 | `GET /metrics` | Prometheus metrics |
@@ -31,8 +33,22 @@ Product catalog service (Node.js 26 LTS, Fastify). Public reads, admin writes, a
 | `REDIS_PORT` | `6379` | Redis port |
 | `REDIS_PASSWORD_FILE` / `REDIS_PASSWORD` | | The Redis password, same rules as the database password |
 | `CACHE_TTL_SECONDS` | `60` | How long cached reads live (1–3600) |
+| `JWT_ISSUER` | **required** | Token issuer; must equal the token's `iss` exactly |
+| `JWT_JWKS_URL` | `<issuer>/.well-known/jwks.json` | Where the IdP's public keys are (set it when the service reaches the IdP by another address than the browser) |
+| `JWT_CLIENT_IDS` | **required** | Comma-separated app client IDs whose tokens are accepted |
 
 Invalid values stop the service at startup with a clear error. The service starts even if Postgres is down; `/readyz` reports "not ready" until it's reachable. (IAM tokens and TLS for RDS come in P1.5/P5.3.)
+
+## Tokens
+The gateway checks tokens first; the service checks them **again** (defence in depth). A valid token is a Cognito-style **access** token: RS256 signature from a key at the JWKS URL, `iss` = `JWT_ISSUER`, not expired (30 s clock tolerance), `token_use: access`, `client_id` in `JWT_CLIENT_IDS`. Admin routes also need `admin` in `cognito:groups`; the partner feed needs the `shop/partner.read` scope.
+
+| Answer | When |
+|---|---|
+| 401 `UNAUTHORIZED` | no token, or a bad one (the exact reason is only logged) |
+| 403 `FORBIDDEN` | valid token, missing group or scope |
+| 503 `AUTH_UNAVAILABLE` | the identity provider's keys can't be fetched (not the caller's fault, so not 401) |
+
+The check runs in `onRequest`, before the body is parsed: callers without a token never see validation details. Every log line after the check carries `user_id`; adding a product writes a `product created` audit line.
 
 ## Cache (Redis)
 - **Cache-aside:** `GET /api/products` (without `?q=`) and `GET /api/products/{id}` look in Redis first; on a miss they read Postgres and store the answer for 60 s. "Not found" is never cached. The `X-Cache` response header says `HIT`, `MISS` or `BYPASS` (search, or no Redis configured).

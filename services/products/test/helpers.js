@@ -5,8 +5,15 @@ import { loadConfig } from '../src/config.js';
 
 /** A config with defaults plus overrides, e.g. testConfig({ LOG_LEVEL: 'debug' }). */
 export function testConfig(env = {}) {
-  return loadConfig({ DB_PASSWORD: 'test-only', ...env });
+  return loadConfig({ ...REQUIRED_ENV, ...env });
 }
+
+/** The settings that have no default. */
+export const REQUIRED_ENV = Object.freeze({
+  DB_PASSWORD: 'test-only',
+  JWT_ISSUER: 'https://issuer.test/pool',
+  JWT_CLIENT_IDS: 'frontend-client,partner-client',
+});
 
 /**
  * A stand-in for pg.Pool. `handler(sql, params)` returns the result, e.g.

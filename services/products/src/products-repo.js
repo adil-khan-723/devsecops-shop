@@ -31,8 +31,23 @@ export function productsRepo(pool) {
       const { rows } = await pool.query(`SELECT ${COLUMNS} FROM products WHERE id = $1`, [id]);
       return rows.length ? toProduct(rows[0]) : null;
     },
+
+    /**
+     * Adds a product. If the ID is taken, Postgres rejects the INSERT with
+     * error code 23505 (unique_violation): the primary key decides, so two
+     * admins adding the same ID at the same moment can't both succeed.
+     */
+    async create({ id, name, description, priceCents }) {
+      const { rows } = await pool.query(
+        `INSERT INTO products (id, name, description, price_cents) VALUES ($1, $2, $3, $4) RETURNING ${COLUMNS}`,
+        [id, name, description, priceCents],
+      );
+      return toProduct(rows[0]);
+    },
   };
 }
+
+export const UNIQUE_VIOLATION = '23505';
 
 // In LIKE patterns, % means "anything" and _ means "any one character". Escape
 // them (and the escape character itself) so a search for "50%" finds "50%".

@@ -247,6 +247,16 @@ Sessions so far: 2026-11-28 → 29 (Lessons 1, 1b–1e, the checkpoint and its r
 - **Readiness checks the database; liveness never does.** Postgres down → `/readyz` 503 (traffic stops), `/healthz` 200 (no pointless restarts). The check has a 1 s timeout so a hung database doesn't hang the probe.
 - **Version check matters:** Postgres 19 is out, but RDS has it only in a preview environment, so we use 18 locally to match what AWS will run.
 
+## 20. Cache and tokens in products (P1.3 steps 3–5, 2026-11-29)
+- **Cache-aside:** read the cache; on a miss read the database and store the answer (60 s TTL). Writes **delete** the cached entry so changes show at once; the TTL is the safety net for the rare race (a read that started just before the write re-caches old data for at most 60 s). Never cache "not found". `X-Cache: HIT/MISS/BYPASS` lets you see it.
+- **A cache must fail open.** Redis down or slow → reads go to Postgres, the outage is logged once (not on every reconnect), and `/readyz` stays green, because the service still works. Two client settings make that true: `disableOfflineQueue` (otherwise commands *wait* for Redis to come back and every request hangs) and a 200 ms command timeout.
+- **Correction to an earlier note:** "`/readyz` checks DB/Redis" → readiness checks only **hard** dependencies (Postgres). An optional one (the cache) must not take pods out of rotation.
+- **Fewer packages = less to patch:** `@redis/client` instead of `redis` (which also installs 4 modules we don't use).
+- **The service re-checks the JWT** behind the gateway (defence in depth): RS256 signature via the JWKS, `iss`, `exp`, `token_use: access` (an ID token is not an API credential), `client_id` (access tokens have no `aud`). Tests forge tokens the classic ways (`alg: none`, HS256 with a guessable secret, another key with the same key ID, another issuer, expired) and all get 401.
+- **401 vs 403 vs 503:** 401 = "who are you?" (log in again). 403 = "I know you, but no" (logging in won't help). 503 = "I can't check right now" (the IdP is unreachable: not the caller's fault, so not 401).
+- **Order matters in a request pipeline:** Fastify validates the body *before* `preHandler`, so auth there let strangers see validation details. Auth moved to `onRequest` (before the body is read). A test caught it.
+- **Partner API keys are not authentication.** The gateway uses the key only to pick the usage plan (rate/quota); the client-credentials **token** proves who the partner is, and the service checks its scope.
+
 ---
 
 ## Misconceptions corrected (keep an eye on these)

@@ -1,8 +1,49 @@
-// Public product routes (contract: api/openapi.yaml, tag "products").
-// The /api prefix is kept: the ALB forwards /api/products* here unchanged.
+// Product routes (contract: api/openapi.yaml, tags "products" and "partner").
+// The /api prefix is kept: the ALB forwards /api/products* and /api/partner/*
+// here unchanged.
+//   GET  /api/products, /api/products/{id}   public
+//   POST /api/products                       admin (group "admin")
+//   GET  /api/partner/catalog                partner systems (scope "shop/partner.read")
 
+import { requireAuth } from '../auth.js';
 import { KEYS } from '../cache.js';
 import { sendError } from '../errors.js';
+import { UNIQUE_VIOLATION } from '../products-repo.js';
+
+// The contract's ProductCreate. additionalProperties: false + our Ajv settings
+// = unknown fields are rejected, so a client can't sneak in e.g. "currency".
+const productCreate = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['id', 'name', 'priceCents'],
+  properties: {
+    id: { type: 'string', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$', minLength: 2, maxLength: 32 },
+    name: { type: 'string', minLength: 1, maxLength: 100 },
+    description: { type: 'string', maxLength: 1000, default: '' },
+    priceCents: { type: 'integer', minimum: 1, maximum: 100000000 },
+  },
+};
+
+const partnerCatalog = {
+  type: 'object',
+  required: ['items', 'generatedAt'],
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['id', 'name', 'priceCents', 'currency'],
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          priceCents: { type: 'integer' },
+          currency: { type: 'string' },
+        },
+      },
+    },
+    generatedAt: { type: 'string' },
+  },
+};
 
 const PRODUCT_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const isProductId = (id) => typeof id === 'string' && id.length >= 2 && id.length <= 32 && PRODUCT_ID.test(id);
@@ -37,7 +78,55 @@ async function cached(cache, reply, key, load) {
   return value;
 }
 
-export function productRoutes(app, { repo, cache }) {
+export function productRoutes(app, { repo, cache, verify }) {
+  const allProducts = (reply) => cached(cache, reply, KEYS.list, async () => ({ items: await repo.list() }));
+
+  app.post(
+    '/api/products',
+    {
+      // onRequest = before the body is even read. (A preHandler would run
+      // AFTER body validation, so strangers without a token would get
+      // detailed validation errors: free documentation for an attacker.)
+      onRequest: requireAuth(verify, { group: 'admin' }),
+      schema: { body: productCreate, response: { 201: product } },
+    },
+    async (req, reply) => {
+      let created;
+      try {
+        created = await repo.create(req.body);
+      } catch (err) {
+        if (err.code === UNIQUE_VIOLATION) {
+          return sendError(reply, 409, 'PRODUCT_EXISTS', 'a product with this id already exists');
+        }
+        throw err;
+      }
+      // Writes clear the cache, so the new product shows up at once instead of
+      // after the 60 s TTL. (A read that started just before the INSERT could
+      // still re-cache the old list; the TTL limits that to 60 s at most.)
+      await cache.del(KEYS.list, KEYS.item(created.id));
+      // An audit line: who changed the catalog, and what.
+      req.log.info({ product_id: created.id, price_cents: created.priceCents }, 'product created');
+      reply.code(201).header('location', `/api/products/${created.id}`);
+      return created;
+    },
+  );
+
+  app.get(
+    '/api/partner/catalog',
+    {
+      // The gateway also requires an API key here, but that only picks the
+      // partner's usage plan (rate limit, quota). The token is what proves who
+      // the partner is, so that's what the service checks.
+      onRequest: requireAuth(verify, { scope: 'shop/partner.read' }),
+      schema: { response: { 200: partnerCatalog } },
+    },
+    async (req, reply) => {
+      const { items } = await allProducts(reply);
+      // Same data as the public list; the response schema drops "description".
+      return { items, generatedAt: new Date().toISOString() };
+    },
+  );
+
   app.get(
     '/api/products',
     {
@@ -58,7 +147,7 @@ export function productRoutes(app, { repo, cache }) {
         reply.header('x-cache', 'BYPASS');
         return { items: await repo.list({ q }) };
       }
-      return cached(cache, reply, KEYS.list, async () => ({ items: await repo.list() }));
+      return allProducts(reply);
     },
   );
 

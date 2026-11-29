@@ -36,6 +36,7 @@ export function loadConfig(env = process.env) {
         }
       : null,
     cacheTtlSeconds: 60, //                              CACHE_TTL_SECONDS (1-3600)
+    auth: authConfig(env),
   };
 
   if (env.LOG_LEVEL) {
@@ -64,7 +65,42 @@ export function loadConfig(env = process.env) {
 
   Object.freeze(cfg.db);
   if (cfg.redis) Object.freeze(cfg.redis);
+  Object.freeze(cfg.auth.clientIds);
+  Object.freeze(cfg.auth);
   return Object.freeze(cfg);
+}
+
+/**
+ * Who issues the tokens we accept. The same image runs everywhere; only these
+ * values change (Cognito on AWS, mock-oauth2-server locally).
+ *   JWT_ISSUER      required. Must equal the token's "iss" exactly.
+ *   JWT_JWKS_URL    where the public keys are. Default: Cognito's location,
+ *                   <issuer>/.well-known/jwks.json. Set it when the service
+ *                   reaches the IdP by a different address than the browser
+ *                   does (docker-compose: "iss" is localhost, the service
+ *                   fetches keys from the container name).
+ *   JWT_CLIENT_IDS  required. Comma-separated app clients whose tokens we accept.
+ */
+function authConfig(env) {
+  if (!env.JWT_ISSUER) throw new ConfigError('JWT_ISSUER must be set (the token issuer URL)');
+  const issuer = url('JWT_ISSUER', env.JWT_ISSUER);
+  const jwksUrl = env.JWT_JWKS_URL ? url('JWT_JWKS_URL', env.JWT_JWKS_URL) : `${issuer.replace(/\/$/, '')}/.well-known/jwks.json`;
+  const clientIds = (env.JWT_CLIENT_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (clientIds.length === 0) throw new ConfigError('JWT_CLIENT_IDS must list at least one app client ID');
+  return { issuer, jwksUrl, clientIds };
+}
+
+function url(name, raw) {
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new ConfigError(`${name} must be an http(s) URL, got "${raw}"`);
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new ConfigError(`${name} must be an http(s) URL, got "${raw}"`);
+  }
+  return raw;
 }
 
 /** Just PORT. The healthcheck needs nothing else (and no secrets). */

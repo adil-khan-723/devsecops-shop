@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, it } from 'node:test';
 import { healthcheck, run } from '../src/main.js';
-import { fakePool, freePort, logCapture } from './helpers.js';
+import { REQUIRED_ENV, fakePool, freePort, logCapture } from './helpers.js';
 
 const MAIN = fileURLToPath(new URL('../src/main.js', import.meta.url));
 
@@ -27,7 +27,7 @@ describe('run(): start and graceful shutdown', () => {
     const signals = new EventEmitter();
     const pool = fakePool();
     const running = run({
-      env: { PORT: String(port), SHUTDOWN_DRAIN_SECONDS: '1', DB_PASSWORD: 'test-only' },
+      env: { PORT: String(port), SHUTDOWN_DRAIN_SECONDS: '1', ...REQUIRED_ENV },
       logStream: logs.stream,
       signals,
       pool,
@@ -70,7 +70,7 @@ describe('healthcheck()', () => {
     const logs = logCapture();
     const signals = new EventEmitter();
     const running = run({
-      env: { PORT: String(port), SHUTDOWN_DRAIN_SECONDS: '0', DB_PASSWORD: 'test-only' },
+      env: { PORT: String(port), SHUTDOWN_DRAIN_SECONDS: '0', ...REQUIRED_ENV },
       logStream: logs.stream,
       signals,
       pool: fakePool(),
@@ -91,7 +91,7 @@ describe('as a real process', () => {
     const port = await freePort();
     const child = spawn(process.execPath, [MAIN], {
       // The real pool connects lazily, so no database is needed just to start and stop.
-      env: { ...process.env, PORT: String(port), SHUTDOWN_DRAIN_SECONDS: '0', LOG_LEVEL: 'info', DB_PASSWORD: 'x', DB_PORT: '1' },
+      env: { ...process.env, PORT: String(port), SHUTDOWN_DRAIN_SECONDS: '0', LOG_LEVEL: 'info', ...REQUIRED_ENV, DB_PORT: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';
