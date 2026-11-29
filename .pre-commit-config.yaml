@@ -1,0 +1,28 @@
+# .pre-commit-config.yaml: checks that run on your laptop at every `git commit`.
+#   pre-commit install            once per clone: adds the hook to .git/hooks
+#   pre-commit run --all-files    check every file (do this after adding a hook)
+#   pre-commit autoupdate --freeze   upgrade hooks and re-pin them to commit SHAs
+#
+# More hooks are added together with the files they check:
+#   hadolint (Dockerfiles, P1.9), actionlint (workflows, P2.1),
+#   terraform fmt + tflint (Terraform, P4.2).
+
+minimum_pre_commit_version: "4.0.0"
+
+repos:
+  # 1. Secrets: block the commit if a staged change contains a key, token or password.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # frozen: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  # 2. File hygiene: small checks that catch mistakes and keep diffs clean.
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
+    hooks:
+      - id: detect-private-key
+      - id: check-added-large-files
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: end-of-file-fixer
+      - id: trailing-whitespace

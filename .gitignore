@@ -1,0 +1,62 @@
+# This repo is PUBLIC. Anything committed is visible forever (Git history keeps it
+# even after you delete the file). This file is the first guard; Gitleaks
+# (pre-commit + CI) and GitHub push protection are the next ones.
+
+# --- Secrets and private values: never commit -------------------------------
+.env
+.env.*
+!.env.example
+*.tfvars
+!*.tfvars.example
+*.pem
+*.key
+*.p12
+kubeconfig
+*.kubeconfig
+
+# --- Terraform ---------------------------------------------------------------
+# State files can contain secrets, so they live only in the S3 state bucket.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+# Note: .terraform.lock.hcl IS committed. It pins provider versions and hashes.
+
+# --- Node / frontend ---------------------------------------------------------
+node_modules/
+dist/
+.vite/
+coverage/
+
+# --- Python ------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Go ----------------------------------------------------------------------
+*.test
+coverage.out
+
+# --- Scanner reports and build outputs (CI uploads these; no need to commit) --
+*.sarif
+sbom*.json
+zap-report*
+
+# --- Editors, OS, local tool settings ---------------------------------------
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.swp
+.claude/settings.local.json

@@ -1,0 +1,135 @@
+# Progress
+
+> **Resuming? Read this file first.** Then check reality (`git status` in both repos, and whether AWS staging is actually up) before trusting it.
+> **Every session ends by updating:** the Snapshot, the ticked tasks, the Session log and, above all, **AWS staging state**.
+
+## Snapshot
+
+| Field | Value |
+|---|---|
+| **Current phase** | Phase 0, in progress |
+| **Next task** | P0.2 finish (Oggy commits + `gh repo create … --push` for both repos), then P0.5 pre-commit (Oggy writes it from the reference) |
+| **AWS staging state** | **DOWN** (never created) |
+| **Persistent AWS stack (bootstrap)** | not created |
+| **Spend so far** | $0 |
+| **Last updated** | 2026-11-29 (P0.1 done; P0.2 started) |
+
+## Values to fill in (non-secret; never put secrets here)
+
+| Item | Value / where it's stored |
+|---|---|
+| GitHub owner (`<OWNER>`) | `adil-khan-723` (commits use the GitHub noreply email) |
+| App repo | `<OWNER>/devsecops-shop` |
+| GitOps repo | `<OWNER>/devsecops-shop-gitops` |
+| AWS account ID | not here (public repo). GitHub variable `AWS_ACCOUNT_ID` and local `terraform.tfvars` |
+| AWS SSO profile | `shop-admin` (P4.1) |
+| Oggy's IP for the EKS endpoint | not here. Local `terraform.tfvars` / GitHub variable |
+| Budget alert email | not here. Local `terraform.tfvars` / GitHub secret |
+| Tool versions chosen | pinned in `scripts/install-tools.sh` (`--list`); see the decision log |
+
+## Task checklist
+
+Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` skipped (with reason)
+
+**Phase 0: Foundations**
+- [x] P0.1 install tools (all 11 at pinned versions in `~/.local/bin`, verified 2026-11-29)
+- [~] P0.2 create repos + local git. Done: `gh` logged in (keyring), git identity = GitHub noreply email, both folders `git init` on `main`, files staged, Trivy secret scan clean. Left: Oggy commits and runs `gh repo create … --public --source=. --remote=origin --push` in each folder
+- [-] P0.3 repo rulesets and security settings (skipped 2026-11-29: Oggy's decision, GitHub repos stay at defaults)
+- [-] P0.4 skeletons (folded into later tasks: `.gitignore` done in P0.2, `.dockerignore` → P1.9, `.env.example` → P1.8, README → P8.1. Folders appear with their first file, because Git doesn't track empty folders)
+- [ ] P0.5 pre-commit hooks
+
+**Phase 1: App on docker-compose**
+- [ ] P1.1 OpenAPI contract
+- [ ] P1.2 payments (Go)
+- [ ] P1.3 products (Node)
+- [ ] P1.4 orders (Python)
+- [ ] P1.5 shared service behavior (auth modes, OTel, logs, request ID)
+- [ ] P1.6 frontend
+- [ ] P1.7 DB bootstrap SQL
+- [ ] P1.8 docker-compose stack
+- [ ] P1.9 Dockerfiles hardened
+
+**Phase 2: CI security gates**
+- [ ] P2.1 pr.yml
+- [ ] P2.2 CodeQL
+- [-] P2.3 Scorecard (skipped 2026-11-29: it grades the repo settings we're leaving at defaults)
+- [ ] P2.4 Dependabot
+- [ ] P2.5 workflow hardening
+- [-] P2.6 required checks (skipped 2026-11-29: needs a ruleset. PR checks still run and show red/green, but don't block a merge)
+- [ ] P2.7 demo PR (D6)
+
+**Phase 3: Kubernetes locally**
+- [ ] P3.1 kind cluster
+- [ ] P3.2 GitOps repo structure + root app
+- [ ] P3.3 shared Helm chart
+- [ ] P3.4 app values + local overrides
+- [ ] P3.5 PSA + NetworkPolicies
+- [ ] P3.6 Kyverno + policies
+- [ ] P3.7 monitoring stack
+- [ ] P3.8 local auth and edge on kind
+- [ ] P3.9 bootstrap-argocd + local-secrets scripts
+- [ ] P3.10 GitOps validate workflow
+
+**Phase 4: AWS infra (Terraform)**
+- [ ] P4.1 AWS account hardening + SSO
+- [ ] P4.2 bootstrap stack
+- [ ] P4.3 network
+- [ ] P4.4 EKS
+- [ ] P4.5 data
+- [ ] P4.6 ALB
+- [ ] P4.7 staging root
+- [ ] P4.8 infra workflow + plan on PR
+- [ ] P4.9 leftover check / aws-down
+- [ ] P4.10 GitOps bot GitHub App
+
+**Phase 5: Delivery to AWS**
+- [ ] P5.1 main.yml supply chain
+- [ ] P5.2 platform apps on staging
+- [ ] P5.3 services in IAM mode
+- [ ] P5.4 bootstrap + migration Jobs
+- [ ] P5.5 TargetGroupBindings
+- [ ] P5.6 bootstrap-argocd staging
+
+**Phase 6: Front door**
+- [ ] P6.1 Cognito
+- [ ] P6.2 Lambda authorizer
+- [ ] P6.3 API Gateway
+- [ ] P6.4 WAF
+- [ ] P6.5 CloudFront + S3
+- [ ] P6.6 frontend deploy
+- [ ] P6.7 smoke test
+
+**Phase 7: Observability, DAST, demo**
+- [ ] P7.1 monitoring on staging
+- [ ] P7.2 request-ID correlation runbook
+- [ ] P7.3 ZAP workflow
+- [ ] P7.4 runbooks
+- [ ] P7.5 demos D1–D12
+
+**Phase 8: Polish**
+- [ ] P8.1 README
+- [ ] P8.2 design summary
+- [ ] P8.3 final cleanup
+
+## Demo results (D1–D12)
+_Fill in during P7.5: date, pass/fail, notes._
+
+## Decision log: changes during the build
+_Initial decisions are in PROJECT_GOAL.md §13. Add new or changed decisions here: date, what, why, approved by Oggy._
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-11-29 | **Local tool versions (P0.1):** aws-cli 2.42.5, terraform 1.17.2, kubectl 1.37.3, helm 4.3.2, kind 0.33.0 (default node v1.37.0), argocd 3.6.3, gh 2.106.0, yq 4.54.3, pre-commit 4.7.0, trivy 0.76.2, cosign 3.1.6. Already on the machine: Ubuntu 26.04, git 2.53, Docker 29.10 + Compose v5.8, Python 3.14 | Latest stable on 2026-11-29. EKS standard support is currently 1.37 and 1.36, so kubectl 1.37 is within the ±1 skew of both kind and EKS |
+| 2026-11-29 | **GitHub repo hardening dropped (Oggy's decision):** no rulesets, no extra security settings; both repos stay at GitHub defaults. Skipped P0.3, P2.3 (Scorecard), P2.6 (required checks). DevSecOps focus = cloud, deployment and app CI/CD. Still in place: GitHub's own defaults for new public repos (secret scanning + push protection), PR checks (report only), the Trivy gate in `main.yml`, Kyverno signature enforcement | Oggy wants the effort on cloud, deployment and the pipeline, not on repo administration. Trade-off: a red PR can still be merged, so the deploy-side gates are what actually stop bad images |
+| 2026-11-29 | **Working split changed (Oggy's request, refined the same day):** Oggy writes Dockerfiles, compose, CI/CD workflows, Terraform and all Kubernetes files himself, from a reference version Claude explains in chat; Claude then reviews his version. Claude does everything else: app code, repo/git work (commits, pushes, GitHub setup, pre-commit, Dependabot), docs and `scripts/` | Oggy wants to learn by writing the deployment parts himself and not deal with repo matters. Updated in CLAUDE.md and PROJECT_GOAL |
+| 2026-11-29 | Tools install to `~/.local/bin` without sudo, with **SHA-256 hashes pinned in the script**. AWS CLI hash recorded after verifying its PGP signature (key FB5D…475C, expires 2027-07-01); Terraform's from a HashiCorp-signed SHA256SUMS | Same principle as SHA-pinning Actions: a re-tagged or tampered release (e.g. the Trivy compromise, March 2026) can't slip in. No sudo = least privilege |
+
+## Known issues / open questions
+- **SonarQube (asked 2026-11-29):** not in the design. Proposed option: SonarQube Cloud (free for public repos), CI-based analysis in `pr.yml` as a required quality-gate check, with coverage from our unit tests. It would add a second Actions secret (`SONAR_TOKEN`). This is a design change: it needs Oggy's decision, then a decision-log entry and a new task in Phase 2.
+
+## Session log
+_Newest first. One short entry per session: date, what was done, where we stopped, the AWS state at the end._
+
+- **2026-11-29 (build session 1):** Reality check OK (no repos yet, matches the doc). P0.1: looked up current versions, verified the AWS CLI and Terraform signatures, wrote `scripts/install-tools.sh` (pinned versions + hashes, no sudo), tested it in a sandbox (fresh install, re-run skip, tampered-hash rejection). Oggy ran it: all 11 tools installed. Also: deployment walkthrough, SonarQube question (open), Trivy/SonarQube misconception corrected. P0.2 started. AWS: nothing created.
+
+- **2026-11-28 → 29:** Questionnaire and teaching sessions (architecture, gateway, credentials, DB/migrations, CDN). Design agreed. Docs written: PROJECT_GOAL, BUILD_PLAN, PROGRESS, LEARNING_NOTES. No code yet. AWS: nothing created.

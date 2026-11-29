@@ -1,0 +1,244 @@
+# Learning Notes
+
+Concepts taught so far, written from Oggy's point of view as the example user, plus the misconceptions that were corrected. When resuming, a new session should **build on these and not re-teach them from scratch**, unless Oggy asks.
+
+Sessions so far: 2026-11-28 → 29 (Lessons 1, 1b–1e, the checkpoint and its review, and Lessons 2a–2c, 3).
+
+---
+
+## 1. Big picture
+- **DevOps:** automate everything from code to production. **DevSecOps:** put security in every step, and **shift left** (catch problems early, when they're cheap to fix).
+- **Defense in depth:** every layer stops a different problem, and no layer trusts the others completely. Example chain: WAF → gateway authorizer → the service checks the JWT again → NetworkPolicy → DB permissions.
+- **Limit the blast radius:** assume an attacker *will* get in. Design so getting in gets them as little as possible, for as short a time as possible.
+
+## 2. CDN (CloudFront)
+- A CDN is a global network of edge servers that keep copies of content close to users. It's a **reverse proxy**, so there are **two separate connections**:
+  - **viewer leg:** browser ↔ CloudFront.
+  - **origin leg:** CloudFront ↔ origin. CloudFront builds a *new* request here and can add headers.
+- **Distribution, origin, behavior** (path → origin + cache rules), **cache hit/miss, TTL, invalidation**.
+- **What to cache:** things that are the same for everyone (JS, CSS, images). **Never** per-user data like `/api/*`.
+- **The SPA build:** `npm run build` produces one tiny `index.html` plus hashed `/assets/*.js|css`. Each file is fetched and cached separately.
+  - Hashed names enable **cache busting**: assets are cached for 1 year (`immutable`), and `index.html` uses `no-cache`.
+  - Upload assets first and `index.html` **last**. Don't delete old assets straight away.
+- **Private S3 + OAC** instead of S3 static website hosting (which requires a public bucket and HTTP only).
+- **SPA deep links** like `/orders/991`: a CloudFront Function rewrites extension-less paths to `/index.html`. **Not** distribution-wide error pages, because those would also rewrite API errors.
+- **Shared service, many customers:** the **hostname** identifies the customer, not the IP.
+  - **SNI** in the TLS handshake (readable on the network) plus the `Host` header select *our* distribution.
+  - In API Gateway, the **API ID** in the hostname selects our API. The **stage** and **path** then select the method.
+
+## 3. API Gateway (REST)
+- **The single front door.** It does routing, authentication, authorization, rate limiting, quotas, validation, CORS, logging and stages, **once**, instead of each service doing them.
+- **Types:** REST (ours: most features), HTTP (cheaper, fewer features), WebSocket.
+- **Building blocks:** REST API → Resource → Method → Integration. Then Stage + **Deployment**: changes aren't live until deployed.
+- **Authorizers:**
+  - **Cognito:** validates the JWT and checks scopes (needs an *access* token).
+  - **Lambda:** custom logic, for us the admin group. Its result is cached, e.g. for 300 seconds.
+  - **IAM:** for AWS-to-AWS calls.
+  - **One authorizer per method.**
+- **Throttling** is a token bucket:
+  > Example: rate 5/s, burst 10. Send 15 at once and 10 succeed, 5 get 429.
+  - Limits apply at account, stage/method, and usage plan (per client) level. The WAF rate rule is per IP.
+- **API key = client identification for usage plans. It is NOT authentication.** It never expires and says nothing about the user.
+- **Status codes:**
+
+  | Code | Meaning |
+  |---|---|
+  | 400 | failed validation |
+  | 401 | not authenticated ("who are you?") |
+  | 403 | forbidden ("you're not allowed"), or WAF blocked, **or an unknown route** ("Missing Authentication Token") |
+  | 429 | throttled |
+  | 502 | bad backend response |
+  | 504 | backend too slow (29-second timeout) |
+
+- **VPC link v2:** a private tunnel to the **internal** ALB. REST APIs support ALBs directly (since November 2025).
+- **CORS:** not needed when the frontend and the API share the same CloudFront hostname (same origin). We send no CORS headers.
+
+## 4. Authentication, OIDC, JWT
+- **Authentication** = who you are (fails with **401**). **Authorization** = what you may do (fails with **403**). Hotel analogy: checking your ID at the front desk vs which rooms your keycard opens.
+- **OAuth2** gives access tokens. **OIDC** adds identity (ID tokens). **Cognito** is our OIDC provider, and **users live in Cognito, not in our DB**. We only store their `sub`.
+- **A JWT** is `header.payload.signature`. It's **signed, not encrypted**: anyone can read it, nobody can change it. It's verified using public keys from the JWKS URL.
+- **JWT vs session:**
+  - A session ID is **looked up** on the server.
+  - A JWT is **self-contained and stateless**: the server verifies the signature and expiry, with no lookup.
+- **Login flow:** Authorization Code + **PKCE**. The frontend is a public client with no secret, because a browser can't keep one.
+
+## 5. Edge protection & origin cloaking
+- **API Gateway's public endpoint has no security group.** Security groups exist only on things *inside the VPC* (ALB, nodes, RDS). Public AWS services are protected by **identity and secrets** instead.
+- **Allowing CloudFront IPs doesn't work**, because they're shared by all CloudFront customers. An attacker can point their own distribution at our API.
+- **Origin cloaking:** CloudFront adds a secret `X-Origin-Verify` header on the **origin leg**, and **WAF** blocks requests without it.
+  - Users never know the secret, because it's only on the origin leg.
+  - CloudFront overwrites any forged copy of the header.
+  - The gateway replaces it with a dummy value before forwarding to the services.
+  - WAF logs redact it.
+- **If it leaks, it's a minor incident.** JWT auth, the authorizers, WAF rules, throttling and the private network all still hold. Detect it (API Gateway request count > CloudFront's, or requests missing `Via`/`X-Amz-Cf-Id`), then rotate.
+- **3-step rotation:**
+  1. WAF accepts old **or** new.
+  2. Switch CloudFront to the new value and wait for it to deploy.
+  3. Remove the old value from WAF.
+
+  The same pattern works for any secret rotation.
+- **Realistic leak paths are our own mistakes:** headers echoed back by a service, error pages, logs, Git, Terraform state. Attackers almost never break TLS.
+- **OAC** (an AWS-signed request) supports S3, Lambda function URLs, MediaStore and MediaPackage, but not API Gateway. That's why the API needs the header approach.
+
+## 6. Kubernetes basics (in this project)
+- Pod, Deployment, Service, Ingress/TargetGroupBinding, Namespace, spot nodes.
+- **NetworkPolicy** is a firewall between pods. Example: only orders may call payments.
+- **Pod Security "restricted":** no root, no privilege escalation, read-only filesystem.
+
+## 7. IaC (Terraform)
+- Plan → apply; **state** (in S3, with native locking); modules; **drift**; never click-ops.
+- **Bootstrap problem:** the first apply runs from the laptop (state bucket, OIDC provider, CI roles). After that, CI does it.
+
+## 8. CI, CD, GitOps
+- **CI** turns **code into an image** (GitHub Actions watches the app repo). **CD/GitOps** turns **config into running state** (Argo CD watches the GitOps repo).
+  - The **image tag commit** in the GitOps repo is the bridge between them.
+  - If CI fails, no new tag is committed, so nothing gets deployed.
+- Argo CD polls Git about every 3 minutes (a webhook makes it instant).
+  - **Auto-sync** deploys automatically. Manual mode shows OutOfSync and waits.
+  - The rollout strategy comes from the Deployment.
+- **Pull vs push:** Argo CD inside the cluster *pulls*, so **CI has no cluster credentials**.
+  - Real example: the 2025 compromise of the `tj-actions/changed-files` GitHub Action leaked CI secrets. With GitOps there's no kubeconfig to leak.
+  - Kyverno (signed images only) and branch protection guard the remaining path.
+- **Rollback:** `git revert` the tag commit. **Don't** use `kubectl rollout undo` or Argo CD's rollback button, because self-heal puts the Git version straight back.
+- **Self-heal** undoes manual edits. **Prune** removes things deleted from Git.
+
+## 9. Credentials
+- **The best credential is the one that doesn't exist.** Use identities (short-lived, automatic) instead of stored secrets.
+- **No long-lived AWS keys anywhere:**
+
+  | Who | How they get AWS access |
+  |---|---|
+  | Oggy | SSO |
+  | CI | GitHub OIDC (1 hour) |
+  | Pods | Pod Identity |
+  | Apps → DB | 15-minute RDS IAM tokens |
+  | Image signing | Cosign keyless (no key) |
+
+- **Real secrets** live in Secrets Manager. ESO syncs them into Kubernetes Secrets, mounted as files. **Git holds pointers, not values.**
+- **A Kubernetes Secret is base64, i.e. encoding, not encryption.** We protect it with KMS envelope encryption and RBAC.
+- **An attacker inside a pod CAN get that pod's credentials**, since they're running as the app. The protection is that those credentials are **short-lived, narrowly scoped, network-bound and audited**.
+- **GitHub OIDC trust** is pinned to the repo plus a branch or environment. Separate plan (read-only) and apply (needs approval) roles.
+- **Terraform state can contain secrets**, so the state bucket is treated as a secret itself.
+- **Never put secrets in:** Git (history is forever), image layers (`COPY .env` followed by `RUN rm` still leaks it), CI logs, ConfigMaps, the frontend bundle.
+
+## 10. Database & migrations
+- **One RDS instance → databases `products` and `orders` → schema `public` → tables.** Analogy: building → apartments → rooms → furniture.
+- **Database per service:** no cross-database queries are possible in Postgres; services talk through APIs.
+  - The instance's CPU, memory, connections, failures and backups are **shared** (the noisy-neighbour effect).
+  - Production would move to separate instances. Our *logical* design is already production-grade.
+- **Who creates what:**
+
+  | Level | Created by |
+  |---|---|
+  | Server | Terraform |
+  | Databases and users | db-bootstrap Job (master password, used nowhere else) |
+  | Tables | Flyway migration Job (`<svc>_owner`) |
+
+  The app runs as `<svc>_app`, with **no DDL** (no CREATE/ALTER/DROP).
+- **Argo CD doesn't manage RDS.** It only runs the migration **Job**, which is a pod that connects to RDS over the network, and it handles the **ordering** (PreSync → then the rollout).
+  - Migrations run inside the cluster because RDS is private.
+  - CI must not hold DB credentials.
+  - The schema and code ship in the same commit.
+- **Flyway:** versioned SQL files, the `flyway_schema_history` table, checksums (editing an applied file fails), forward-only.
+- **expand → migrate → contract** for breaking changes, so old and new pods can run side by side during a rollout. **Squawk** lints migrations in PRs.
+- If a migration fails, the deploy stops and the old pods keep serving.
+- Money is stored as integer cents. `CHECK` constraints add another layer of validation.
+
+## 11. Pipeline tools: what each catches
+- Gitleaks: secrets.
+- Semgrep, CodeQL: SAST (insecure code).
+- Trivy, OSV-Scanner, Dependency Review: SCA (vulnerable dependencies), plus Trivy's image, IaC and secret scanning.
+- Checkov, TFLint: IaC.
+- Hadolint: Dockerfiles.
+- kubeconform, Kubescape: Kubernetes YAML.
+- actionlint, zizmor: workflow security.
+- Squawk: migrations.
+- Syft: SBOM.
+- Cosign: signatures.
+- SLSA provenance: build record.
+- Kyverno: admission enforcement.
+- ZAP: DAST (dynamic testing of the running app).
+- Scorecard: repo hygiene.
+- Dependabot: dependency updates.
+
+**Trivy:** it lists packages and versions, then matches them against vulnerability databases. **CVE** = a vulnerability's ID; **CVSS** = its severity.
+
+**Gate on Critical/High *with a fix available* (`--ignore-unfixed`).** Unfixed CVEs go through report → assess → mitigate (WAF rule, config) → `.trivyignore` with a reason and expiry.
+> Example: Log4Shell had no patch for its first hours. Teams survived it with mitigations.
+
+## 12. Installing tools safely (P0.1, 2026-11-29)
+- **Your laptop is part of the supply chain.** The tools on it (terraform, kubectl, aws) hold your credentials and change your infrastructure. A tampered `terraform` binary could steal your SSO session.
+- **Checksum (SHA-256)** = a fingerprint of a file's exact bytes. Change one bit and the hash is completely different. It proves "this is the same file", **not** who made it.
+- **Signature (PGP, cosign)** = proves **who** published the file, using their private key. You trust the key by checking its **fingerprint** against an official source (e.g. AWS's docs).
+- **Pinning the hash in our script** (not reading it from the download site each time): if the site or release is compromised later, the attacker's file won't match the hash we recorded. It's the same idea as pinning GitHub Actions by SHA. Upgrades become a reviewed PR (version + hash change).
+  > Real example: in March 2026 attackers published a malicious Trivy release (v0.69.4) and force-pushed most `trivy-action` version tags to malicious code. Anyone pinned to a hash or a known-good SHA was unaffected.
+- **"Trust on first use":** someone has to verify once (signature or official checksum) and record the hash. After that, every install is checked against that record.
+- **No sudo** for user tools (`~/.local/bin`): least privilege. An installer that runs as root can change anything on the machine.
+- **Version skew:** kubectl is supported within **±1 minor version** of the cluster's API server. 1.37 works with clusters on 1.36–1.38.
+- **Docker group = root equivalent:** anyone in the `docker` group can start a container that mounts `/` from the host. Fine on a personal laptop; on shared servers it's a real risk (rootless Docker exists for that).
+
+## 13. End-to-end deployment flow (overview, 2026-11-29)
+- **First-time order:** Terraform bootstrap → Terraform staging (writes `infra-outputs.yaml` to the GitOps repo) → `bootstrap-argocd.sh` (the only time a human installs into the cluster) → Argo CD installs everything else from Git.
+- **Sync waves** order that install: platform (ESO, LB controller, Kyverno) → secrets + db-bootstrap → apps. Kyverno must be watching *before* any app pod arrives.
+- **Two delivery paths:** the services go Git → Argo CD → EKS. The frontend is static files, so CI uploads them to S3 (assets first, `index.html` last).
+- **Each change:** migration PreSync Job → Kyverno admission → PSA → rolling update gated by `/readyz` → TargetGroupBinding registers the new pod IPs in the ALB target group.
+- **Image tag = Git SHA** (`sha-1a2b3c4`), so any running pod can be traced back to its exact commit.
+
+## 14. Git & GitHub setup (P0.2, 2026-11-29)
+- **Every commit permanently records an author name and email.** In a public repo anyone can read them with `git log`. So commits use the GitHub **noreply** address (`<id>+<user>@users.noreply.github.com`), and GitHub is set to block pushes that would expose the real email.
+- **`.gitignore` is the first guard** against committing secrets (`.env`, `*.tfvars`, state, kubeconfig). It's a convenience, not a control: `git add -f` bypasses it. That's why Gitleaks (pre-commit + CI) and push protection back it up.
+- **`gh auth login`** gives the terminal a token that acts as Oggy on GitHub, stored in the system keyring. It's a long-lived credential for a human on their own machine; revoke it in GitHub settings if it ever leaks.
+
+## 15. Pre-commit hooks (P0.5, 2026-11-29)
+- **A Git hook** is a script Git runs at a fixed moment. The `pre-commit` hook runs *before* a commit is created. If it fails, **there is no commit**, so a secret never enters history.
+- **The pre-commit framework** reads `.pre-commit-config.yaml`: a list of hook repos, each pinned to a revision. It builds each hook in its own isolated environment once and caches it (`~/.cache/pre-commit`). `pre-commit install` wires it into `.git/hooks/`, once per clone.
+- **Pin `rev:` to a commit SHA** (`# frozen: v8.30.1`), not a tag. Tags can be moved (see the Trivy incident). `pre-commit autoupdate --freeze` upgrades and re-pins.
+- **Hooks check staged changes**, not the whole repo. `pre-commit run --all-files` checks everything (after adding a hook).
+- **Fixer hooks** (end-of-file, trailing whitespace) edit the file and fail the commit. `git add` the fixed file and commit again.
+- **It's local and skippable** (`git commit --no-verify`). That's why it's layer 1 of 3 for secrets: pre-commit (laptop) → GitHub push protection (on by default for new public repos) → Gitleaks in CI.
+
+---
+
+## Misconceptions corrected (keep an eye on these)
+
+| Oggy's original idea | Correct model |
+|---|---|
+| "API Gateway is protected by a security group that allows the CDN's security group" | API Gateway (public) and CloudFront have **no security groups**. Use the secret header + WAF. Security groups are for VPC resources (ALB, RDS, nodes) |
+| "Argo CD sees my code push and deploys it" | Argo CD watches the **GitOps repo**. CI builds the image and commits the **tag**, and *that's* what Argo CD reacts to |
+| "Different pods means the DB is protected from DROP TABLE" | Protection comes from **separate identities**: service account → IAM role → DB user → SQL grants. The app's DB user has no DDL rights |
+| "Service accounts mean an attacker can't steal credentials" | An attacker in the pod gets the pod's credentials. They're short-lived, scoped and network-bound, and that's the protection |
+| "A JWT is a session" / "users are in our DB" | A JWT is stateless and self-contained (verified, not looked up). Users are in Cognito, and we store only `sub` |
+| Answering "authentication" without the layer or code | Always give **what** fails, **where** (which component, which logs) and **which status code** |
+| "Trivy and SonarQube are the main thing in DevSecOps" | They're popular tools for **two categories** (Trivy: dependencies/images/IaC; SonarQube: code quality + SAST). DevSecOps is the **practice** of security at every stage. Many of the biggest wins aren't scanners at all: no long-lived keys, least privilege, signed images, pinning |
+
+## Clarifications made while writing the design (2026-11-29)
+- REST API methods get **one authorizer each**. Admin routes use the Lambda authorizer alone, and it fully verifies the JWT.
+- **No CORS is needed** (same origin through CloudFront). This replaces the earlier "allow only our CloudFront domain".
+- **ALB:** Terraform creates it, and Kubernetes only registers pods through a TargetGroupBinding.
+- **The default CloudFront certificate can't enforce a TLS 1.2 minimum for viewers.** This is a known limitation, fixed by a custom domain.
+
+## Glossary (quick)
+| Term | Meaning |
+|---|---|
+| ALB | Application Load Balancer |
+| ARN | an AWS resource ID |
+| AZ | Availability Zone, i.e. a data center group |
+| CVE | Common Vulnerabilities and Exposures: a vulnerability's ID |
+| DAST / SAST / SCA | dynamic testing (running app) / static code analysis / dependency (software composition) analysis |
+| ENI | a network interface in the VPC |
+| ESO | External Secrets Operator |
+| IaC | Infrastructure as Code |
+| JWKS | the published public keys used to verify JWTs |
+| KMS | AWS key management service |
+| NAT | lets private subnets reach the internet outbound only |
+| OAC | Origin Access Control: CloudFront's signed access to S3 |
+| OIDC | OpenID Connect |
+| PKCE | an extra login step that makes a stolen authorization code useless |
+| PSA | Pod Security Admission |
+| SARIF | the standard format for scanner results |
+| SBOM | Software Bill of Materials, an image's ingredient list |
+| SG | Security Group: a firewall on VPC network interfaces |
+| SNI | the hostname sent at the start of TLS |
+| SLSA | a framework for supply-chain levels, including build provenance |
+| TTL | how long a cached copy lives |
+| VPC | Virtual Private Cloud, our private network |
