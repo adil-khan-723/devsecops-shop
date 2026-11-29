@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import Fastify, { LogController } from 'fastify';
+import { createCache, watchRedis } from './cache.js';
 import { sendError } from './errors.js';
 import { loggerOptions } from './logger.js';
 import { createMetrics } from './metrics.js';
@@ -34,11 +35,12 @@ const CLIENT_ERRORS = {
  * @param {object} opts
  * @param {ReturnType<typeof import('./config.js').loadConfig>} opts.config
  * @param {import('pg').Pool} opts.pool  Postgres pool (a fake in unit tests)
+ * @param {object | null} [opts.redis]  Redis client, or null for no cache
  * @param {{ ready: boolean }} [opts.state]  readiness flag, flipped by main.js
  * @param {import('node:stream').Writable} [opts.logStream]  tests capture logs here
  * @param {number} [opts.readinessTimeoutMs]  how long /readyz waits for the database
  */
-export function buildApp({ config, pool, state = { ready: false }, logStream, readinessTimeoutMs = 1000 }) {
+export function buildApp({ config, pool, redis = null, state = { ready: false }, logStream, readinessTimeoutMs = 1000 }) {
   const metrics = createMetrics();
 
   const app = Fastify({
@@ -107,8 +109,20 @@ export function buildApp({ config, pool, state = { ready: false }, logStream, re
   pool.on('error', (err) => app.log.error({ err }, 'idle database connection failed'));
   app.addHook('onClose', async () => pool.end()); // close connections on shutdown
 
+  if (redis) {
+    watchRedis(redis, app.log);
+    app.addHook('onClose', async () => {
+      try {
+        await redis.close();
+      } catch {
+        redis.destroy(); // never connected, or already gone
+      }
+    });
+  }
+  const cache = createCache({ client: redis, ttlSeconds: config.cacheTtlSeconds, counter: metrics.cache, log: app.log });
+
   healthRoutes(app, { state, metrics, readinessTimeoutMs, pingDb: () => pool.query('SELECT 1') });
-  productRoutes(app, { repo: productsRepo(pool) });
+  productRoutes(app, { repo: productsRepo(pool), cache });
 
   return app;
 }

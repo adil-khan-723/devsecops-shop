@@ -26,6 +26,16 @@ export function loadConfig(env = process.env) {
       user: env.DB_USER || 'products_app', //  DB_USER: the app role, never the owner
       password: secret(env, 'DB_PASSWORD'), // DB_PASSWORD_FILE (preferred) or DB_PASSWORD
     },
+    // REDIS_HOST unset = no cache (every read goes to Postgres). When set, a
+    // password is required: our Redis always runs with one.
+    redis: env.REDIS_HOST
+      ? {
+          host: env.REDIS_HOST,
+          port: 6379, //                                 REDIS_PORT
+          password: secret(env, 'REDIS_PASSWORD'), //    REDIS_PASSWORD_FILE (preferred) or REDIS_PASSWORD
+        }
+      : null,
+    cacheTtlSeconds: 60, //                              CACHE_TTL_SECONDS (1-3600)
   };
 
   if (env.LOG_LEVEL) {
@@ -44,7 +54,16 @@ export function loadConfig(env = process.env) {
     cfg.db.port = intInRange('DB_PORT', env.DB_PORT, 1, 65535);
   }
 
+  if (env.REDIS_PORT && cfg.redis) {
+    cfg.redis.port = intInRange('REDIS_PORT', env.REDIS_PORT, 1, 65535);
+  }
+
+  if (env.CACHE_TTL_SECONDS) {
+    cfg.cacheTtlSeconds = intInRange('CACHE_TTL_SECONDS', env.CACHE_TTL_SECONDS, 1, 3600);
+  }
+
   Object.freeze(cfg.db);
+  if (cfg.redis) Object.freeze(cfg.redis);
   return Object.freeze(cfg);
 }
 

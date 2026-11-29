@@ -1,7 +1,7 @@
 // Tests against a real Postgres, set up exactly like the real one (roles from
 // db/bootstrap/bootstrap.sql, tables from Flyway migrations).
 //
-// Run with:  npm run test:db   (scripts/with-test-db.sh starts and removes it)
+// Run with:  npm run test:integration   (scripts/with-test-deps.sh starts and removes it)
 // Plain `npm test` skips this file.
 
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { productsRepo } from '../src/products-repo.js';
 import { logCapture, testConfig } from './helpers.js';
 
 const env = process.env;
-const skip = env.TEST_DB_HOST ? false : 'needs Postgres: run `npm run test:db`';
+const skip = env.TEST_DB_HOST ? false : 'needs Postgres: run `npm run test:integration`';
 
 function connect(user, password, database = 'products') {
   return new pg.Pool({ host: env.TEST_DB_HOST, port: Number(env.TEST_DB_PORT), database, user, password, max: 2 });

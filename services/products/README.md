@@ -2,7 +2,7 @@
 
 Product catalog service (Node.js 26 LTS, Fastify). Public reads, admin writes, and a partner catalog feed. Contract: [`api/openapi.yaml`](../../api/openapi.yaml) (public routes, under `/api`) and [`api/internal.yaml`](../../api/internal.yaml) (health and metrics).
 
-> **Status (P1.3, step 2 of 5):** shared behaviour + Postgres (Flyway migrations, 20 seed products) + the public read routes. Next: Redis cache, JWT checks + `POST /api/products`, the partner feed.
+> **Status (P1.3, step 3 of 5):** shared behaviour, Postgres (Flyway migrations, 20 seed products), the public read routes and the Redis cache. Next: JWT checks + `POST /api/products`, the partner feed.
 
 ## Routes
 | Route | Purpose |
@@ -27,8 +27,17 @@ Product catalog service (Node.js 26 LTS, Fastify). Public reads, admin writes, a
 | `DB_USER` | `products_app` | The app role (SELECT/INSERT/UPDATE only), never the owner |
 | `DB_PASSWORD_FILE` | | **Preferred:** path to a file holding the password (a mounted secret) |
 | `DB_PASSWORD` | | The password itself. Set exactly one of these two |
+| `REDIS_HOST` | (unset = no cache) | Redis host. When set, a Redis password is required |
+| `REDIS_PORT` | `6379` | Redis port |
+| `REDIS_PASSWORD_FILE` / `REDIS_PASSWORD` | | The Redis password, same rules as the database password |
+| `CACHE_TTL_SECONDS` | `60` | How long cached reads live (1–3600) |
 
 Invalid values stop the service at startup with a clear error. The service starts even if Postgres is down; `/readyz` reports "not ready" until it's reachable. (IAM tokens and TLS for RDS come in P1.5/P5.3.)
+
+## Cache (Redis)
+- **Cache-aside:** `GET /api/products` (without `?q=`) and `GET /api/products/{id}` look in Redis first; on a miss they read Postgres and store the answer for 60 s. "Not found" is never cached. The `X-Cache` response header says `HIT`, `MISS` or `BYPASS` (search, or no Redis configured).
+- **Fails open:** if Redis is down or slow (200 ms limit), reads go to Postgres and the outage is logged once. Redis is **not** part of `/readyz`.
+- Metric: `products_cache_operations_total{op,result}` (hit rate = hit / (hit + miss)).
 
 ## Database
 - **Schema:** [`migrations/`](migrations/), plain SQL run by Flyway as `products_owner`. `V1` creates the table (with `CHECK` constraints matching the contract), `V2` seeds 20 products, and `afterMigrate.sql` keeps the app role away from Flyway's history table. **Never edit a migration that has run;** add a new `V<n>__*.sql`.
@@ -45,7 +54,7 @@ Invalid values stop the service at startup with a clear error. The service start
 ```bash
 npm ci                    # install exactly what package-lock.json says
 npm test                  # unit tests (database tests are skipped)
-npm run test:db           # all tests, against a throwaway Postgres (needs Docker)
+npm run test:integration  # all tests, against a throwaway Postgres + Redis (needs Docker)
 npm run test:coverage     # unit tests + coverage report
 npm start                 # run on :8080
 curl -s localhost:8080/readyz

@@ -26,5 +26,14 @@ export function createMetrics() {
     registers: [registry],
   });
 
-  return { registry, requests, duration };
+  // Cache effectiveness: hit rate = hit / (hit + miss). "error" means Redis
+  // was down or slow and the database answered instead.
+  const cache = new client.Counter({
+    name: 'products_cache_operations_total',
+    help: 'Redis cache operations by type and result.',
+    labelNames: ['op', 'result'],
+    registers: [registry],
+  });
+
+  return { registry, requests, duration, cache };
 }

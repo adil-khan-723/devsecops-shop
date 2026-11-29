@@ -126,6 +126,33 @@ describe('the database password (a secret)', () => {
   });
 });
 
+describe('the Redis cache settings', () => {
+  it('no REDIS_HOST means no cache', () => {
+    const cfg = loadConfig(PW);
+    assert.equal(cfg.redis, null);
+    assert.equal(cfg.cacheTtlSeconds, 60);
+  });
+
+  it('REDIS_HOST turns it on, and then a password is required', () => {
+    assert.throws(() => loadConfig({ ...PW, REDIS_HOST: 'redis' }), /REDIS_PASSWORD_FILE or REDIS_PASSWORD must be set/);
+    const cfg = loadConfig({ ...PW, REDIS_HOST: 'redis', REDIS_PASSWORD: 'r', REDIS_PORT: '6380', CACHE_TTL_SECONDS: '30' });
+    assert.deepEqual({ ...cfg.redis }, { host: 'redis', port: 6380, password: 'r' });
+    assert.equal(cfg.cacheTtlSeconds, 30);
+    assert.throws(() => {
+      cfg.redis.password = 'x';
+    }, TypeError);
+  });
+
+  it('rejects a bad TTL or port', () => {
+    assert.throws(() => loadConfig({ ...PW, CACHE_TTL_SECONDS: '0' }), /CACHE_TTL_SECONDS must be 1-3600/);
+    assert.throws(() => loadConfig({ ...PW, CACHE_TTL_SECONDS: '3601' }), /CACHE_TTL_SECONDS must be 1-3600/);
+    assert.throws(
+      () => loadConfig({ ...PW, REDIS_HOST: 'r', REDIS_PASSWORD: 'p', REDIS_PORT: 'x' }),
+      /REDIS_PORT must be 1-65535/,
+    );
+  });
+});
+
 describe('parsePort (used by the healthcheck)', () => {
   it('needs no other settings, in particular no secrets', () => {
     assert.equal(parsePort({}), 8080);

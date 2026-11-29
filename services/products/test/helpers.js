@@ -29,6 +29,48 @@ export function fakePool(handler = () => ({ rows: [] })) {
   };
 }
 
+/**
+ * A stand-in for the Redis client: an in-memory Map. Set `fake.down = true`
+ * to make every command fail, like a Redis outage.
+ */
+export function fakeRedis() {
+  const store = new Map();
+  const calls = [];
+  const fake = {
+    store,
+    calls,
+    down: false,
+    closed: false,
+    async get(key) {
+      calls.push(['get', key]);
+      if (fake.down) throw new Error('The client is closed');
+      return store.get(key) ?? null;
+    },
+    async set(key, value, options) {
+      calls.push(['set', key, options]);
+      if (fake.down) throw new Error('The client is closed');
+      store.set(key, value);
+    },
+    async del(keys) {
+      calls.push(['del', keys]);
+      if (fake.down) throw new Error('The client is closed');
+      for (const k of keys) store.delete(k);
+    },
+    on() {},
+    async connect() {},
+    async close() {
+      fake.closed = true;
+    },
+    destroy() {
+      fake.closed = true;
+    },
+  };
+  return fake;
+}
+
+/** Lets fire-and-forget work (like a cache write) finish before asserting. */
+export const settle = () => new Promise((resolve) => setImmediate(resolve));
+
 /** A log destination that keeps every JSON line, so tests can inspect logs. */
 export function logCapture() {
   const lines = [];

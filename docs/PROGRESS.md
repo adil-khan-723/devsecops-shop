@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Current phase** | Phase 1, in progress |
-| **Next task** | P1.3 step 3 (products: Redis cache, 60 s TTL, cleared on write). Steps 0–2 done, P1.7 done. After P1.3, Oggy writes the products Dockerfile (P1.9). One step at a time, nothing in parallel |
+| **Next task** | P1.3 step 4 (products: JWT verification, admin group, `POST /api/products`). Steps 0–3 done, P1.7 done. After P1.3, Oggy writes the products Dockerfile (P1.9). One step at a time, nothing in parallel |
 | **AWS staging state** | **DOWN** (never created) |
 | **Persistent AWS stack (bootstrap)** | not created |
 | **Spend so far** | $0 |
@@ -41,11 +41,11 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` skipped (with rea
 **Phase 1: App on docker-compose**
 - [x] P1.1 OpenAPI contract (`api/openapi.yaml` public, 7 routes; `api/internal.yaml` internal, 4 routes. Parsed with yq, all `$ref`s resolve. A full spec validator via `pipx run` was blocked by the permission check; add an OpenAPI lint step to `pr.yml` in P2.1)
 - [x] P1.2 payments (Go): `/internal/charge` (deterministic, so idempotent without state), health/ready/metrics, JSON logs, request ID, graceful shutdown, `healthcheck` subcommand. 93.8% test coverage, race-free. (P1.5's shared behaviour is done here except OTel tracing)
-- [~] P1.3 products (Node). Steps: ~~0 Node in installer~~ · ~~1 skeleton (config, logs, request ID, Error shape, health/ready/metrics, graceful shutdown; 43 tests, 100% lines)~~ · ~~2 Postgres + Flyway (V1 table, V2 20 products) + GET routes; `npm run test:db` = 87 tests on real Postgres incl. least-privilege checks~~ · 3 Redis cache · 4 JWT + admin + POST · 5 partner feed
+- [~] P1.3 products (Node). Steps: ~~0 Node in installer~~ · ~~1 skeleton (config, logs, request ID, Error shape, health/ready/metrics, graceful shutdown; 43 tests, 100% lines)~~ · ~~2 Postgres + Flyway (V1 table, V2 20 products) + GET routes; 87 tests on real Postgres incl. least-privilege checks~~ · ~~3 Redis cache (cache-aside, 60 s, `X-Cache` header, fails open; `npm run test:integration` = 105 tests on real Postgres + Redis)~~ · 4 JWT + admin + POST · 5 partner feed
 - [ ] P1.4 orders (Python)
 - [ ] P1.5 shared service behavior (auth modes, OTel, logs, request ID)
 - [ ] P1.6 frontend
-- [x] P1.7 DB bootstrap SQL (done 2026-11-29, early, because P1.3 step 2 needs real roles: `db/bootstrap/bootstrap.sql`. Tested: idempotent re-run, bad `auth_mode` and missing password fail with exit 3, `iam` mode with a stand-in `rds_iam` role removes all passwords. `scripts/with-test-db.sh` runs it twice on every DB test run)
+- [x] P1.7 DB bootstrap SQL (done 2026-11-29, early, because P1.3 step 2 needs real roles: `db/bootstrap/bootstrap.sql`. Tested: idempotent re-run, bad `auth_mode` and missing password fail with exit 3, `iam` mode with a stand-in `rds_iam` role removes all passwords. `scripts/with-test-deps.sh` runs it twice on every integration test run)
 - [ ] P1.8 docker-compose stack
 - [~] P1.9 Dockerfiles hardened (payments done 2026-11-29, written by Oggy: hadolint clean, 20.7 MB, UID 65532, no shell, healthy in ~6 s, clean SIGTERM stop, Trivy 0 High/Critical. Still to do: products, orders, frontend)
 
@@ -128,6 +128,7 @@ _Initial decisions are in PROJECT_GOAL.md §13. Add new or changed decisions her
 | 2026-11-29 | **Node.js 26.13.1** (Active LTS "Lithium", security release of 2026-11-10; npm 11.20.0) added to `install-tools.sh`, installed under `~/.local/node`. Hash taken from `SHASUMS256.txt.asc` after verifying its GPG signature against `github.com/nodejs/release-keys` (signer 5BE8…D356) | Current Active LTS on 2026-11-29 (nodejs.org release index). Tested: fresh install, re-run skip, tampered-hash rejection |
 | 2026-11-29 | **products stack:** Fastify 5.12.8 + prom-client 15.1.3 (both latest, exact versions, `npm audit` 0). ESM JavaScript, Node's built-in test runner. `.npmrc`: `save-exact`, `ignore-scripts`, `engine-strict`. Fastify's Ajv set to `removeAdditional: false`, `coerceTypes: false`; `text/plain` parser removed | Fastify validates bodies against JSON Schema (matches the contract) and logs JSON via pino. Its defaults would silently strip unknown fields and convert types, which contradicts the contract's `additionalProperties: false`. `ignore-scripts` blocks the install-script route npm worms use |
 | 2026-11-29 | **Postgres 18.7** locally (`postgres:18.7-trixie@sha256:64c8b0d3…9328`), so RDS (P4.5) should be **18.x**, not 19. **Flyway 13.13.0** OSS (`flyway/flyway:13.13.0-alpine@sha256:ebea270d…c124`, telemetry off via `REDGATE_DISABLE_TELEMETRY`). **pg 8.23.1** | PG 19.0 is out, but on RDS only in the Preview Environment (announced 2026-11-23; preview DBs are deleted after 60 days), so 18 is the newest major RDS runs for real. Same major locally and on AWS |
+| 2026-11-29 | **Redis 8.12.0** (`redis:8.12.0-trixie@sha256:56a17377…3fed`), client **`@redis/client` 6.4.0** (the core package; the `redis` meta-package adds bloom/json/search/time-series modules we don't use). Cache is **fail-open** and **not** in `/readyz`; offline queue disabled, 200 ms command timeout | Products can serve from Postgres when Redis is down, so a Redis outage must not take pods out of rotation. Without `disableOfflineQueue`, every request would hang while Redis is unreachable |
 | 2026-11-29 | **products data rules:** product list sorted by `lower(name) COLLATE "C"`; DB password via `DB_PASSWORD_FILE` (preferred) or `DB_PASSWORD`, never both; app connects as `products_app` only; Flyway history table revoked from the app role (`afterMigrate.sql`) | OS-locale collation sorted differently from what tests expected and can change with OS/glibc upgrades; byte order is identical everywhere. Files keep secrets out of `docker inspect` and `/proc/*/environ`. Default privileges would otherwise let the app rewrite migration history |
 
 ## Known issues / open questions

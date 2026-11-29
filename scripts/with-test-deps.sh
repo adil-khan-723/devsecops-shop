@@ -1,21 +1,25 @@
 #!/usr/bin/env bash
 #
-# with-test-db.sh: runs a command against a throwaway Postgres that is set up
-# like the real one: db/bootstrap/bootstrap.sql applied (roles, databases,
-# default privileges), then the service's Flyway migrations run as
-# <service>_owner. Everything is deleted afterwards, pass or fail.
+# with-test-deps.sh: runs a command against throwaway dependencies set up like
+# the real ones:
+#   - Postgres with db/bootstrap/bootstrap.sql applied (roles, databases,
+#     default privileges), then the service's Flyway migrations run as
+#     <service>_owner;
+#   - Redis with a password and no persistence (the cache).
+# Everything is deleted afterwards, pass or fail.
 #
 # Usage
-#   scripts/with-test-db.sh <service> <command> [args...]
-#   scripts/with-test-db.sh products node --test        (what `npm run test:db` does)
+#   scripts/with-test-deps.sh <service> <command> [args...]
+#   scripts/with-test-deps.sh products node --test   (what `npm run test:integration` does)
 #
 # The command gets these environment variables:
 #   TEST_DB_HOST, TEST_DB_PORT            where Postgres listens (127.0.0.1, random port)
 #   PRODUCTS_OWNER_PASSWORD, PRODUCTS_APP_PASSWORD,
 #   ORDERS_OWNER_PASSWORD, ORDERS_APP_PASSWORD
 #                                         the role passwords (random per run)
+#   TEST_REDIS_HOST, TEST_REDIS_PORT, TEST_REDIS_PASSWORD
 #
-# Needs: docker. The database lives in RAM (tmpfs), so it's fast and leaves nothing on disk.
+# Needs: docker. Data lives in RAM (tmpfs), so it's fast and leaves nothing on disk.
 
 set -euo pipefail
 
@@ -23,9 +27,10 @@ set -euo pipefail
 # version RDS supports outside its preview environment (2026-11-29).
 PG_IMAGE="postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"
 FLYWAY_IMAGE="flyway/flyway:13.13.0-alpine@sha256:ebea270d71794bf0fd2bd4d0282dd12be324d0efc0a55a81c0f654180591c124"
+REDIS_IMAGE="redis:8.12.0-trixie@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed"
 
-die() { printf 'with-test-db: %s\n' "$*" >&2; exit 2; }
-log() { printf 'with-test-db: %s\n' "$*" >&2; }
+die() { printf 'with-test-deps: %s\n' "$*" >&2; exit 2; }
+log() { printf 'with-test-deps: %s\n' "$*" >&2; }
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 (( $# >= 2 )) || die "usage: $0 <service> <command> [args...]"
@@ -33,10 +38,12 @@ svc="$1"; shift
 migrations="$ROOT/services/$svc/migrations"
 [[ -d "$migrations" ]] || die "no migrations folder at services/$svc/migrations"
 
-name="shop-testdb-$svc-$$"
+name="shop-testdeps-$svc-$$"
+tmp="$(mktemp -d)"  # private (0700) folder for the Redis config file
 cleanup() {
-  docker rm -f "$name" >/dev/null 2>&1 || true
+  docker rm -f "$name" "$name-redis" >/dev/null 2>&1 || true
   docker network rm "$name" >/dev/null 2>&1 || true
+  rm -rf "$tmp"
 }
 trap cleanup EXIT
 
@@ -47,6 +54,7 @@ export POSTGRES_PASSWORD PRODUCTS_OWNER_PASSWORD PRODUCTS_APP_PASSWORD ORDERS_OW
 POSTGRES_PASSWORD="$(randpw)"
 PRODUCTS_OWNER_PASSWORD="$(randpw)"; PRODUCTS_APP_PASSWORD="$(randpw)"
 ORDERS_OWNER_PASSWORD="$(randpw)";   ORDERS_APP_PASSWORD="$(randpw)"
+export TEST_REDIS_PASSWORD; TEST_REDIS_PASSWORD="$(randpw)"
 
 log "starting Postgres ($PG_IMAGE)"
 docker network create "$name" >/dev/null
@@ -84,6 +92,23 @@ docker run --rm --network "$name" \
   -e REDGATE_DISABLE_TELEMETRY=true \
   "$FLYWAY_IMAGE" -q migrate
 unset FLYWAY_PASSWORD
+
+log "starting Redis ($REDIS_IMAGE)"
+# The password goes in a config file, not on redis-server's command line
+# (where `ps` inside the container would show it). No persistence, like the
+# real one: it's a cache, losing it is harmless.
+printf 'requirepass %s\nsave ""\nappendonly no\n' "$TEST_REDIS_PASSWORD" > "$tmp/redis.conf"
+chmod 644 "$tmp/redis.conf" # readable by the container's redis user; the folder itself stays private
+docker run -d --name "$name-redis" --network "$name" -p 127.0.0.1::6379 \
+  -v "$tmp/redis.conf:/usr/local/etc/redis/redis.conf:ro" \
+  "$REDIS_IMAGE" redis-server /usr/local/etc/redis/redis.conf >/dev/null
+for _ in $(seq 1 40); do
+  docker exec -e REDISCLI_AUTH="$TEST_REDIS_PASSWORD" "$name-redis" redis-cli ping 2>/dev/null | grep -q PONG && break
+  sleep 0.25
+done
+export TEST_REDIS_HOST=127.0.0.1
+TEST_REDIS_PORT="$(docker port "$name-redis" 6379/tcp | head -1 | sed 's/.*://')"
+export TEST_REDIS_PORT
 
 export TEST_DB_HOST=127.0.0.1
 TEST_DB_PORT="$(docker port "$name" 5432/tcp | head -1 | sed 's/.*://')"

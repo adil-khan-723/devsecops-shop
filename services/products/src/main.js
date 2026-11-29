@@ -28,7 +28,7 @@ export async function healthcheck(env = process.env) {
  * @param {import('node:events').EventEmitter} [opts.signals]  process, or a fake in tests
  * @param {import('pg').Pool} [opts.pool]  a fake in tests; by default a real pool from the config
  */
-export async function run({ env = process.env, logStream, signals = process, pool } = {}) {
+export async function run({ env = process.env, logStream, signals = process, pool, redis } = {}) {
   const config = loadConfig(env);
   // Loaded here, not at the top: the healthcheck runs every 10 s and only needs
   // config.js, so it shouldn't pay for loading Fastify and pg each time.
@@ -39,8 +39,15 @@ export async function run({ env = process.env, logStream, signals = process, poo
     const { createPool } = await import('./db.js');
     pool = createPool(config.db);
   }
+  if (redis === undefined && config.redis) {
+    const { createRedisClient } = await import('./cache.js');
+    redis = createRedisClient(config.redis);
+  }
   const state = { ready: false };
-  const app = buildApp({ config, pool, state, logStream });
+  const app = buildApp({ config, pool, redis: redis ?? null, state, logStream });
+  // Not awaited: the service doesn't wait for Redis. Until it's connected,
+  // cache calls fail fast and reads go to Postgres.
+  redis?.connect().catch(() => {}); // failures are reported by watchRedis
 
   const stopSignal = waitForSignal(signals); // listen early: a SIGTERM during startup isn't lost
   // 0.0.0.0 = every network interface. Fastify's default (localhost) would be
@@ -48,7 +55,14 @@ export async function run({ env = process.env, logStream, signals = process, poo
   await app.listen({ host: '0.0.0.0', port: config.port });
   state.ready = true;
   const { host, port, database, user } = config.db; // never the password
-  app.log.info({ port: config.port, db: { host, port, database, user } }, 'started');
+  app.log.info(
+    {
+      port: config.port,
+      db: { host, port, database, user },
+      cache: config.redis ? { host: config.redis.host, port: config.redis.port, ttl_seconds: config.cacheTtlSeconds } : 'off',
+    },
+    'started',
+  );
 
   const signal = await stopSignal;
 
