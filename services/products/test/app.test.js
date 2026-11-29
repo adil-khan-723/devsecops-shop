@@ -4,15 +4,15 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { buildApp } from '../src/app.js';
-import { logCapture, testConfig } from './helpers.js';
+import { fakePool, logCapture, testConfig } from './helpers.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-function setup({ env = {}, ready = true } = {}) {
+function setup({ env = {}, ready = true, pool = fakePool(), readinessTimeoutMs } = {}) {
   const logs = logCapture();
   const state = { ready };
-  const app = buildApp({ config: testConfig(env), state, logStream: logs.stream });
-  return { app, logs, state };
+  const app = buildApp({ config: testConfig(env), pool, state, logStream: logs.stream, readinessTimeoutMs });
+  return { app, logs, state, pool };
 }
 
 describe('health routes', () => {
@@ -33,6 +33,39 @@ describe('health routes', () => {
     res = await app.inject('/readyz');
     assert.equal(res.statusCode, 200);
     assert.deepEqual(res.json(), { status: 'ok' });
+  });
+
+  it('GET /readyz checks the database with SELECT 1', async () => {
+    const { app, pool } = setup();
+    await app.inject('/readyz');
+    assert.deepEqual(pool.calls.map((c) => c.text), ['SELECT 1']);
+  });
+
+  it('GET /readyz is 503 while the database is down, /healthz stays 200', async () => {
+    const down = fakePool(() => {
+      throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' });
+    });
+    const { app, logs } = setup({ pool: down });
+    assert.equal((await app.inject('/readyz')).statusCode, 503);
+    assert.equal((await app.inject('/healthz')).statusCode, 200, 'liveness never depends on the database');
+    const [warn] = logs.find('not ready: database check failed');
+    assert.equal(warn.level, 'warn');
+    assert.equal(warn.err.code, 'ECONNREFUSED');
+  });
+
+  it('GET /readyz answers 503 quickly when the database hangs', async () => {
+    const hung = fakePool(() => new Promise(() => {})); // never answers
+    const { app } = setup({ pool: hung, readinessTimeoutMs: 50 });
+    const start = Date.now();
+    const res = await app.inject('/readyz');
+    assert.equal(res.statusCode, 503);
+    assert.ok(Date.now() - start < 1000, 'did not hang with the database');
+  });
+
+  it('closing the app closes the database pool', async () => {
+    const { app, pool } = setup();
+    await app.close();
+    assert.equal(pool.ended, true);
   });
 });
 

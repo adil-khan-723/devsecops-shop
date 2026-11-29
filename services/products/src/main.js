@@ -4,14 +4,14 @@
 //                                  (for Docker HEALTHCHECK: the image has no curl)
 
 import { setTimeout as sleep } from 'node:timers/promises';
-import { loadConfig } from './config.js';
+import { loadConfig, parsePort } from './config.js';
 
 const STOP_SIGNALS = ['SIGTERM', 'SIGINT']; // Kubernetes/Docker send SIGTERM; Ctrl+C sends SIGINT
 
 /** Calls /readyz on the local port. Returns the process exit code. */
 export async function healthcheck(env = process.env) {
   try {
-    const { port } = loadConfig(env);
+    const port = parsePort(env); // only the port: no need to read secrets every 10 s
     const res = await fetch(`http://127.0.0.1:${port}/readyz`, { signal: AbortSignal.timeout(2000) });
     return res.ok ? 0 : 1;
   } catch {
@@ -26,21 +26,29 @@ export async function healthcheck(env = process.env) {
  * @param {Record<string, string | undefined>} [opts.env]
  * @param {import('node:stream').Writable} [opts.logStream]
  * @param {import('node:events').EventEmitter} [opts.signals]  process, or a fake in tests
+ * @param {import('pg').Pool} [opts.pool]  a fake in tests; by default a real pool from the config
  */
-export async function run({ env = process.env, logStream, signals = process } = {}) {
+export async function run({ env = process.env, logStream, signals = process, pool } = {}) {
   const config = loadConfig(env);
   // Loaded here, not at the top: the healthcheck runs every 10 s and only needs
-  // config.js, so it shouldn't pay for loading Fastify each time.
+  // config.js, so it shouldn't pay for loading Fastify and pg each time.
   const { buildApp } = await import('./app.js');
+  if (!pool) {
+    // The pool connects lazily: the service starts even if Postgres is down,
+    // and /readyz says "not ready" until it's reachable.
+    const { createPool } = await import('./db.js');
+    pool = createPool(config.db);
+  }
   const state = { ready: false };
-  const app = buildApp({ config, state, logStream });
+  const app = buildApp({ config, pool, state, logStream });
 
   const stopSignal = waitForSignal(signals); // listen early: a SIGTERM during startup isn't lost
   // 0.0.0.0 = every network interface. Fastify's default (localhost) would be
   // unreachable from outside the container, even with `docker run -p`.
   await app.listen({ host: '0.0.0.0', port: config.port });
   state.ready = true;
-  app.log.info({ port: config.port }, 'started');
+  const { host, port, database, user } = config.db; // never the password
+  app.log.info({ port: config.port, db: { host, port, database, user } }, 'started');
 
   const signal = await stopSignal;
 
@@ -51,7 +59,7 @@ export async function run({ env = process.env, logStream, signals = process } = 
   app.log.info({ signal, drain_seconds: config.shutdownDrainSeconds }, 'shutdown signal received');
   state.ready = false;
   await sleep(config.shutdownDrainSeconds * 1000);
-  await app.close();
+  await app.close(); // also closes the database pool (onClose hook in app.js)
   app.log.info('stopped cleanly');
 }
 

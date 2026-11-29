@@ -235,6 +235,18 @@ Sessions so far: 2026-11-28 → 29 (Lessons 1, 1b–1e, the checkpoint and its r
 - **Listen on `0.0.0.0` in containers.** Fastify defaults to `localhost`, which inside a container means "only from inside this container": `docker run -p 8080:8080` would connect to nothing. (Go's `:8080` already means all interfaces.)
 - **Error messages to the caller are fixed strings;** the details (stack, SQL, values) go only to the log, tagged with the request ID. A test proves a crash containing `password=…` never reaches the response body.
 
+## 19. Products + Postgres: roles, migrations, queries (P1.3 step 2 + P1.7, 2026-11-29)
+- **Three roles, tested for real** (`test/db.test.js` asks Postgres itself): `products_app` can `SELECT/INSERT/UPDATE` and gets **permission denied (42501)** for `DROP TABLE`, `DELETE`, `TRUNCATE`, `CREATE`, `ALTER`. `orders_app` can't even connect to the products database. So an attacker who takes over the products pod still can't drop the table: the protection is the **identity**, not the pod.
+- **`bootstrap.sql` is a psql script** (`\gexec`, `\if`, `\connect`), because `CREATE DATABASE` can't run inside a SQL block. Idempotent ("create only if missing"), and it **fails loudly** on a typo (`auth_mode=IAM`) or a missing password instead of carrying on. `iam` mode gives roles `rds_iam` and **removes passwords entirely**.
+- **Default privileges:** "every table `products_owner` creates later is automatically readable/writable by `products_app`", so migrations don't need GRANTs. Side effect caught: that included Flyway's own history table, so `afterMigrate.sql` revokes it (the app must never rewrite which migrations ran).
+- **Flyway:** `V1__…sql`, `V2__…sql` run once each, in order, recorded with a checksum in `flyway_schema_history`. Edit a file that already ran → Flyway refuses. Changes = a new file (forward-only).
+- **Parameterized queries (`$1`):** the SQL text and the values travel separately, so `'; DROP TABLE products; --` is just a search term (tested). Also escape `%` and `_` in `LIKE` searches, otherwise searching "%" matches everything.
+- **Sorting depends on collation:** `ORDER BY name` used the OS locale (en_US ignores spaces/hyphens), which can differ between the local container, RDS and OS upgrades. Fixed with `lower(name) COLLATE "C"`: byte order, identical everywhere. The test caught it.
+- **node-postgres returns `bigint` as a string** (JS numbers lose precision past 2^53). Converted with `Number()`, safe because a `CHECK` caps prices at 100,000,000.
+- **Secrets as files:** `DB_PASSWORD_FILE` (a mounted secret) is preferred over `DB_PASSWORD`. Environment variables show up in `docker inspect`, `/proc/<pid>/environ` and child processes. Both set → error, so it's never unclear which wins.
+- **Readiness checks the database; liveness never does.** Postgres down → `/readyz` 503 (traffic stops), `/healthz` 200 (no pointless restarts). The check has a 1 s timeout so a hung database doesn't hang the probe.
+- **Version check matters:** Postgres 19 is out, but RDS has it only in a preview environment, so we use 18 locally to match what AWS will run.
+
 ---
 
 ## Misconceptions corrected (keep an eye on these)

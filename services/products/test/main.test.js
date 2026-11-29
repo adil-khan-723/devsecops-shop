@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, it } from 'node:test';
 import { healthcheck, run } from '../src/main.js';
-import { freePort, logCapture } from './helpers.js';
+import { fakePool, freePort, logCapture } from './helpers.js';
 
 const MAIN = fileURLToPath(new URL('../src/main.js', import.meta.url));
 
@@ -25,7 +25,13 @@ describe('run(): start and graceful shutdown', () => {
     const port = await freePort();
     const logs = logCapture();
     const signals = new EventEmitter();
-    const running = run({ env: { PORT: String(port), SHUTDOWN_DRAIN_SECONDS: '1' }, logStream: logs.stream, signals });
+    const pool = fakePool();
+    const running = run({
+      env: { PORT: String(port), SHUTDOWN_DRAIN_SECONDS: '1', DB_PASSWORD: 'test-only' },
+      logStream: logs.stream,
+      signals,
+      pool,
+    });
 
     await waitFor(() => logs.find('started').length === 1);
     assert.equal(logs.find('started')[0].port, port);
@@ -37,6 +43,7 @@ describe('run(): start and graceful shutdown', () => {
     assert.equal((await fetch(`http://127.0.0.1:${port}/readyz`)).status, 503);
 
     await running;
+    assert.equal(pool.ended, true, 'database pool closed on shutdown');
     const [received] = logs.find('shutdown signal received');
     assert.equal(received.signal, 'SIGTERM');
     assert.equal(received.drain_seconds, 1);
@@ -62,7 +69,12 @@ describe('healthcheck()', () => {
     const port = await freePort();
     const logs = logCapture();
     const signals = new EventEmitter();
-    const running = run({ env: { PORT: String(port), SHUTDOWN_DRAIN_SECONDS: '0' }, logStream: logs.stream, signals });
+    const running = run({
+      env: { PORT: String(port), SHUTDOWN_DRAIN_SECONDS: '0', DB_PASSWORD: 'test-only' },
+      logStream: logs.stream,
+      signals,
+      pool: fakePool(),
+    });
     await waitFor(() => logs.find('started').length === 1);
 
     assert.equal(await healthcheck({ PORT: String(port) }), 0);
@@ -78,7 +90,8 @@ describe('as a real process', () => {
   it('exits 0 after SIGTERM, with the shutdown logged', async () => {
     const port = await freePort();
     const child = spawn(process.execPath, [MAIN], {
-      env: { ...process.env, PORT: String(port), SHUTDOWN_DRAIN_SECONDS: '0', LOG_LEVEL: 'info' },
+      // The real pool connects lazily, so no database is needed just to start and stop.
+      env: { ...process.env, PORT: String(port), SHUTDOWN_DRAIN_SECONDS: '0', LOG_LEVEL: 'info', DB_PASSWORD: 'x', DB_PORT: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';

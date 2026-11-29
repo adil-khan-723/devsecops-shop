@@ -1,0 +1,55 @@
+// Database access for products. The only file that contains SQL.
+//
+// Every value goes in as a parameter ($1, $2 ...), never pasted into the SQL
+// text. Postgres receives the query and the values separately, so input like
+// "'; DROP TABLE products; --" is just a strange search term, not SQL.
+
+const COLUMNS = 'id, name, description, price_cents, currency';
+
+// Sort order. Plain `ORDER BY name` uses the database's collation, which comes
+// from the operating system's locale (en_US here: it ignores spaces and
+// hyphens, so "USB-C" sorts before "USB M"). That can differ between the local
+// container, RDS and future OS versions. Byte order ("C") on the lower-cased
+// name is the same everywhere and still case-insensitive. id breaks ties.
+const ORDER = 'ORDER BY lower(name) COLLATE "C", id';
+
+export function productsRepo(pool) {
+  return {
+    /** All products, or those whose name contains `q` (case-insensitive), sorted by name. */
+    async list({ q } = {}) {
+      const { rows } = q
+        ? await pool.query(
+            `SELECT ${COLUMNS} FROM products WHERE name ILIKE $1 ESCAPE '\\' ${ORDER}`,
+            [`%${escapeLike(q)}%`],
+          )
+        : await pool.query(`SELECT ${COLUMNS} FROM products ${ORDER}`);
+      return rows.map(toProduct);
+    },
+
+    /** One product, or null if there is none with this ID. */
+    async get(id) {
+      const { rows } = await pool.query(`SELECT ${COLUMNS} FROM products WHERE id = $1`, [id]);
+      return rows.length ? toProduct(rows[0]) : null;
+    },
+  };
+}
+
+// In LIKE patterns, % means "anything" and _ means "any one character". Escape
+// them (and the escape character itself) so a search for "50%" finds "50%".
+function escapeLike(s) {
+  return s.replace(/[\\%_]/g, (c) => `\\${c}`);
+}
+
+// Database row (snake_case) -> API object (camelCase, per the contract).
+function toProduct(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    // node-postgres returns bigint as a *string*, because JavaScript numbers
+    // lose precision above 2^53. Prices are capped at 100,000,000 by a CHECK
+    // constraint, so converting is safe.
+    priceCents: Number(row.price_cents),
+    currency: row.currency,
+  };
+}

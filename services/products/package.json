@@ -11,10 +11,12 @@
   "scripts": {
     "start": "node src/main.js",
     "test": "node --test",
-    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=src/**"
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=src/**",
+    "test:db": "../../scripts/with-test-db.sh products node --test"
   },
   "dependencies": {
     "fastify": "5.12.8",
+    "pg": "8.23.1",
     "prom-client": "15.1.3"
   }
 }

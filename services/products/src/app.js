@@ -6,9 +6,12 @@
 
 import { randomUUID } from 'node:crypto';
 import Fastify, { LogController } from 'fastify';
+import { sendError } from './errors.js';
 import { loggerOptions } from './logger.js';
 import { createMetrics } from './metrics.js';
+import { productsRepo } from './products-repo.js';
 import { healthRoutes } from './routes/health.js';
+import { productRoutes } from './routes/products.js';
 
 // A caller-supplied request ID is only trusted if it looks like an ID. Anything
 // else (too long, spaces, characters that could forge log lines) is replaced.
@@ -30,10 +33,12 @@ const CLIENT_ERRORS = {
 /**
  * @param {object} opts
  * @param {ReturnType<typeof import('./config.js').loadConfig>} opts.config
+ * @param {import('pg').Pool} opts.pool  Postgres pool (a fake in unit tests)
  * @param {{ ready: boolean }} [opts.state]  readiness flag, flipped by main.js
  * @param {import('node:stream').Writable} [opts.logStream]  tests capture logs here
+ * @param {number} [opts.readinessTimeoutMs]  how long /readyz waits for the database
  */
-export function buildApp({ config, state = { ready: false }, logStream }) {
+export function buildApp({ config, pool, state = { ready: false }, logStream, readinessTimeoutMs = 1000 }) {
   const metrics = createMetrics();
 
   const app = Fastify({
@@ -96,14 +101,16 @@ export function buildApp({ config, state = { ready: false }, logStream }) {
 
   app.setNotFoundHandler((req, reply) => sendError(reply, 404, 'NOT_FOUND', 'no such route'));
 
-  healthRoutes(app, { state, metrics });
+  // An idle pooled connection can fail at any time (database restart, network
+  // blip). The pool reports that as an 'error' event; with no listener, Node
+  // would crash the whole process. Log it: the pool replaces the connection.
+  pool.on('error', (err) => app.log.error({ err }, 'idle database connection failed'));
+  app.addHook('onClose', async () => pool.end()); // close connections on shutdown
+
+  healthRoutes(app, { state, metrics, readinessTimeoutMs, pingDb: () => pool.query('SELECT 1') });
+  productRoutes(app, { repo: productsRepo(pool) });
 
   return app;
-}
-
-/** Sends the contract's Error shape: { error: { code, message, requestId } }. */
-export function sendError(reply, status, code, message) {
-  return reply.code(status).send({ error: { code, message, requestId: reply.request.id } });
 }
 
 function requestIdFor(rawReq) {

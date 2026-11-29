@@ -2,13 +2,15 @@
 
 Product catalog service (Node.js 26 LTS, Fastify). Public reads, admin writes, and a partner catalog feed. Contract: [`api/openapi.yaml`](../../api/openapi.yaml) (public routes, under `/api`) and [`api/internal.yaml`](../../api/internal.yaml) (health and metrics).
 
-> **Status (P1.3, step 1 of 5):** the skeleton with the shared behaviour (config, JSON logs, request ID, error format, health/ready/metrics, graceful shutdown). The product routes, Postgres, Redis, JWT checks and the partner feed come in the next steps.
+> **Status (P1.3, step 2 of 5):** shared behaviour + Postgres (Flyway migrations, 20 seed products) + the public read routes. Next: Redis cache, JWT checks + `POST /api/products`, the partner feed.
 
 ## Routes
 | Route | Purpose |
 |---|---|
-| `GET /healthz` | Liveness: the process is running |
-| `GET /readyz` | Readiness: send me traffic (503 while starting or shutting down) |
+| `GET /api/products` | List products, sorted by name. `?q=` searches names (case-insensitive, max 64 chars) |
+| `GET /api/products/{id}` | One product, or 404 `NOT_FOUND` |
+| `GET /healthz` | Liveness: the process is running (never checks the database) |
+| `GET /readyz` | Readiness: send me traffic (503 while starting, shutting down, or while Postgres doesn't answer within 1 s) |
 | `GET /metrics` | Prometheus metrics |
 
 `node src/main.js healthcheck` calls `/readyz` locally and exits 0 or 1, for a Docker `HEALTHCHECK` in an image without curl.
@@ -19,8 +21,19 @@ Product catalog service (Node.js 26 LTS, Fastify). Public reads, admin writes, a
 | `PORT` | `8080` | Listen port |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `SHUTDOWN_DRAIN_SECONDS` | `3` | After SIGTERM, report "not ready" this long before stopping (0–60) |
+| `DB_HOST` | `localhost` | Postgres host |
+| `DB_PORT` | `5432` | Postgres port |
+| `DB_NAME` | `products` | Database |
+| `DB_USER` | `products_app` | The app role (SELECT/INSERT/UPDATE only), never the owner |
+| `DB_PASSWORD_FILE` | | **Preferred:** path to a file holding the password (a mounted secret) |
+| `DB_PASSWORD` | | The password itself. Set exactly one of these two |
 
-Invalid values stop the service at startup with a clear error.
+Invalid values stop the service at startup with a clear error. The service starts even if Postgres is down; `/readyz` reports "not ready" until it's reachable. (IAM tokens and TLS for RDS come in P1.5/P5.3.)
+
+## Database
+- **Schema:** [`migrations/`](migrations/), plain SQL run by Flyway as `products_owner`. `V1` creates the table (with `CHECK` constraints matching the contract), `V2` seeds 20 products, and `afterMigrate.sql` keeps the app role away from Flyway's history table. **Never edit a migration that has run;** add a new `V<n>__*.sql`.
+- **Roles and databases:** [`db/bootstrap/bootstrap.sql`](../../db/bootstrap/bootstrap.sql).
+- **Least privilege, tested:** as `products_app` the service can't `DROP`, `DELETE`, `TRUNCATE`, `CREATE` or `ALTER`, can't touch the migration history, and `orders_app` can't even connect to this database (`test/db.test.js`).
 
 ## Behaviour shared with the other services
 - **Logs:** one JSON line per event on stdout (`ts`, `level`, `service`, `msg`, `request_id` …), one `request` line per request. Probes log at `debug`.
@@ -31,8 +44,9 @@ Invalid values stop the service at startup with a clear error.
 ## Develop
 ```bash
 npm ci                    # install exactly what package-lock.json says
-npm test                  # tests
-npm run test:coverage     # tests + coverage report
+npm test                  # unit tests (database tests are skipped)
+npm run test:db           # all tests, against a throwaway Postgres (needs Docker)
+npm run test:coverage     # unit tests + coverage report
 npm start                 # run on :8080
 curl -s localhost:8080/readyz
 ```
