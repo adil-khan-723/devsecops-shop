@@ -10,6 +10,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const maxBodyBytes = 16 << 10 // 16 KiB: a charge request is ~200 bytes
@@ -56,10 +59,14 @@ func (s *Server) handleCharge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log = log.With("order_id", req.OrderID, "user_id", req.CustomerID)
+	span := trace.SpanFromContext(r.Context())
+	span.SetAttributes(attribute.String("order_id", req.OrderID), attribute.Int64("amount_cents", req.AmountCents))
 
 	// Demo knob 1: latency. Stop waiting if the caller gives up (orders has its
 	// own timeout), so a slow payments pod doesn't pile up abandoned requests.
 	if s.cfg.Latency > 0 {
+		// Marked on the span, so the trace in Grafana shows WHY this step was slow.
+		span.AddEvent("simulated latency", trace.WithAttributes(attribute.Int64("latency_ms", s.cfg.Latency.Milliseconds())))
 		select {
 		case <-time.After(s.cfg.Latency):
 		case <-r.Context().Done():
@@ -73,12 +80,14 @@ func (s *Server) handleCharge(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.FailureRate > 0 && s.randomized() < s.cfg.FailureRate {
 		s.metrics.charges.WithLabelValues("failed").Inc()
 		log.Warn("simulated payment provider failure")
+		span.AddEvent("simulated payment provider failure")
 		writeError(w, r, http.StatusServiceUnavailable, "PAYMENT_PROVIDER_UNAVAILABLE", "payment provider unavailable, try again")
 		return
 	}
 
 	res := decide(req, s.cfg.DeclineAboveCents)
 	s.metrics.charges.WithLabelValues(res.Status).Inc()
+	span.SetAttributes(attribute.String("payment.status", res.Status))
 	log.Info("charge processed", "amount_cents", req.AmountCents, "status", res.Status, "charge_id", res.ChargeID)
 	writeJSON(w, http.StatusOK, res)
 }

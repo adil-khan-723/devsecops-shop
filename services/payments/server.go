@@ -17,6 +17,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Server holds the service's state and HTTP handlers.
@@ -27,6 +29,7 @@ type Server struct {
 	metrics    *metrics
 	ready      atomic.Bool    // false while starting and while shutting down
 	randomized func() float64 // returns [0,1); swapped in tests
+	tracer     trace.Tracer   // run() swaps in one that exports spans
 }
 
 func NewServer(cfg Config, log *slog.Logger) *Server {
@@ -41,18 +44,47 @@ func NewServer(cfg Config, log *slog.Logger) *Server {
 		reg:        reg,
 		metrics:    newMetrics(reg),
 		randomized: randomFloat,
+		// A tracer that creates real trace IDs (for the logs) but sends nothing.
+		tracer: sdktrace.NewTracerProvider().Tracer("payments"),
 	}
 }
 
 // Handler wires the routes and wraps them in the shared middleware.
-// Order (outside → in): request ID → access log + metrics → panic recovery → routes.
+// Order (outside → in): request ID → tracing → access log + metrics → panic recovery → routes.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /internal/charge", s.handleCharge)
-	mux.HandleFunc("GET /healthz", s.handleHealthz)
-	mux.HandleFunc("GET /readyz", s.handleReadyz)
-	mux.Handle("GET /metrics", promhttp.HandlerFor(s.reg, promhttp.HandlerOpts{}))
-	return s.withRequestID(s.withAccessLog(s.withRecovery(mux)))
+	route(mux, "POST", "/internal/charge", s.handleCharge)
+	route(mux, "GET", "/healthz", s.handleHealthz)
+	route(mux, "GET", "/readyz", s.handleReadyz)
+	route(mux, "GET", "/metrics", promhttp.HandlerFor(s.reg, promhttp.HandlerOpts{}).ServeHTTP)
+	// Anything else gets the contract's JSON Error, not Go's plain-text "404 page not found".
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, r, http.StatusNotFound, "NOT_FOUND", "no such route")
+	})
+	return s.withRequestID(s.withTracing(s.withAccessLog(s.withRecovery(mux))))
+}
+
+// route registers "METHOD path", plus "path" for every other method, which
+// answers 405 in the contract's JSON shape (Go's own 405 is plain text). Go's
+// router prefers the more specific pattern, so the right method still reaches h.
+func route(mux *http.ServeMux, method, path string, h http.HandlerFunc) {
+	mux.HandleFunc(method+" "+path, h)
+	mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Allow", method)
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
+	})
+}
+
+// routeLabel is the matched route pattern ("POST /internal/charge"), never the
+// raw path, so metrics can't be flooded with one label per random URL.
+func routeLabel(r *http.Request) string {
+	if r.Pattern == "" || r.Pattern == "/" {
+		return "unmatched"
+	}
+	if !strings.Contains(r.Pattern, " ") {
+		return r.Method + " " + r.Pattern // the 405 catch-alls are registered without a method
+	}
+	return r.Pattern
 }
 
 // ---------------------------------------------------------------------------
@@ -160,10 +192,7 @@ func (s *Server) withAccessLog(next http.Handler) http.Handler {
 		}
 		// r.Pattern is the matched route ("POST /internal/charge"), never the raw
 		// path, so metrics can't be flooded with one label per random URL.
-		route := r.Pattern
-		if route == "" {
-			route = "unmatched"
-		}
+		route := routeLabel(r)
 		elapsed := time.Since(start)
 		s.metrics.requests.WithLabelValues(route, strconv.Itoa(status)).Inc()
 		s.metrics.duration.WithLabelValues(route).Observe(elapsed.Seconds())

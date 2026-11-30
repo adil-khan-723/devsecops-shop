@@ -57,7 +57,12 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		return err
 	}
 	log := newLogger(stdout, cfg.LogLevel)
+	tp, err := newTracerProvider(ctx, getenv)
+	if err != nil {
+		return fmt.Errorf("tracing: %w", err)
+	}
 	srv := NewServer(cfg, log)
+	srv.tracer = tp.Tracer("payments")
 
 	httpSrv := &http.Server{
 		Addr:    fmt.Sprintf(":%d", cfg.Port),
@@ -107,6 +112,12 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	defer cancel()
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("shutdown: %w", err)
+	}
+	// Send the spans still waiting in the batch, so the last requests' traces aren't lost.
+	flushCtx, cancelFlush := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelFlush()
+	if err := tp.Shutdown(flushCtx); err != nil {
+		log.Warn("could not flush the last spans", "err", err.Error())
 	}
 	log.Info("stopped cleanly")
 	return nil

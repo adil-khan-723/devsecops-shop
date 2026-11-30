@@ -49,6 +49,8 @@ venv/
 # --- Go ----------------------------------------------------------------------
 *.test
 coverage.out
+# `go build` output in the payments folder (images build their own)
+/services/payments/payments
 
 # --- Scanner reports and build outputs (CI uploads these; no need to commit) --
 *.sarif
