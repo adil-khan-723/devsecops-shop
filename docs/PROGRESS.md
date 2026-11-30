@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Current phase** | Phase 1, in progress |
-| **Next task** | Oggy: P1.9 Dockerfiles for products, orders and frontend, then P1.8 docker-compose (references from Claude in chat). All Phase 1 application code is done. Oggy asked (2026-11-29) for Claude to build all remaining application code to the end of Phase 1 (P1.4, P1.5, P1.6) without stopping; Oggy's own files (products/orders/frontend Dockerfiles, compose) follow afterwards |
+| **Next task** | Oggy: P1.9 Dockerfiles for orders and frontend (products done), then P1.8 docker-compose (references from Claude in chat). All Phase 1 application code is done. Oggy asked (2026-11-29) for Claude to build all remaining application code to the end of Phase 1 (P1.4, P1.5, P1.6) without stopping; Oggy's own files (products/orders/frontend Dockerfiles, compose) follow afterwards |
 | **AWS staging state** | **DOWN** (never created) |
 | **Persistent AWS stack (bootstrap)** | not created |
 | **Spend so far** | $0 |
@@ -47,7 +47,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` skipped (with rea
 - [x] P1.6 frontend (done 2026-11-30: React 19 + Vite 8 + TS 7 (strict); OIDC code + PKCE via oidc-client-ts; catalog/search, cart, checkout with Idempotency-Key retry rules, My Orders, order detail, admin add-product, request ID on every error; runtime `/config.json` (validated); History-API routing; no inline script/style; 57 tests; build = index.html + 2 hashed assets, ~90 KB gzipped JS, no source maps. **Not yet verified:** the real login round-trip in a browser against mock-oauth2-server (needs the compose stack, P1.8))
 - [x] P1.7 DB bootstrap SQL (done 2026-11-29, early, because P1.3 step 2 needs real roles: `db/bootstrap/bootstrap.sql`. Tested: idempotent re-run, bad `auth_mode` and missing password fail with exit 3, `iam` mode with a stand-in `rds_iam` role removes all passwords. `scripts/with-test-deps.sh` runs it twice on every integration test run)
 - [ ] P1.8 docker-compose stack
-- [~] P1.9 Dockerfiles hardened (payments done 2026-11-29, written by Oggy: hadolint clean, 20.7 MB, UID 65532, no shell, healthy in ~6 s, clean SIGTERM stop, Trivy 0 High/Critical. Still to do: products, orders, frontend)
+- [~] P1.9 Dockerfiles hardened (payments done 2026-11-29, written by Oggy: hadolint clean, 20.7 MB, UID 65532, no shell, healthy in ~6 s, clean SIGTERM stop, Trivy 0 High/Critical; 28.6 MB after P1.5 tracing. **products done 2026-11-30**, written by Oggy: node:26.13.1-trixie-slim build stage, distroless nodejs26 runtime, `npm ci --omit=dev --ignore-scripts`, allowlist `.dockerignore`, healthy in ~7 s against real Postgres/Redis, exit 0, Trivy 0 fixable (2 unfixable base CVEs, see Known issues). Still to do: orders, frontend)
 
 **Phase 2: CI security gates**
 - [ ] P2.1 pr.yml
