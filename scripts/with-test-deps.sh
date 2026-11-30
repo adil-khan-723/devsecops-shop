@@ -19,6 +19,10 @@
 #   ORDERS_OWNER_PASSWORD, ORDERS_APP_PASSWORD
 #                                         the role passwords (random per run)
 #   TEST_REDIS_HOST, TEST_REDIS_PORT, TEST_REDIS_PASSWORD
+#   TEST_DB_CA_FILE        the CA that signed Postgres' TLS certificate (like
+#                          RDS's CA bundle); the certificate is valid for
+#                          "localhost" only, not "127.0.0.1"
+#   TEST_DB_WRONG_CA_FILE  an unrelated CA, for "must be refused" tests
 #
 # Needs: docker. Data lives in RAM (tmpfs), so it's fast and leaves nothing on disk.
 
@@ -58,12 +62,33 @@ PRODUCTS_OWNER_PASSWORD="$(randpw)"; PRODUCTS_APP_PASSWORD="$(randpw)"
 ORDERS_OWNER_PASSWORD="$(randpw)";   ORDERS_APP_PASSWORD="$(randpw)"
 export TEST_REDIS_PASSWORD; TEST_REDIS_PASSWORD="$(randpw)"
 
-log "starting Postgres ($PG_IMAGE)"
+# TLS, like RDS: a throwaway CA signs a server certificate for "localhost"
+# only. Clients that verify (sslmode verify-full) need the CA and the right
+# hostname. (Plain connections still work, for the tests that don't use TLS.)
+certs="$tmp/pgcerts"; mkdir -p "$certs"
+openssl_quiet() { openssl "$@" 2>/dev/null; }
+openssl_quiet req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=shop test CA" -keyout "$certs/ca.key" -out "$certs/ca.crt"
+openssl_quiet req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=unrelated CA" -keyout "$certs/wrong-ca.key" -out "$certs/wrong-ca.crt"
+openssl_quiet req -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout "$certs/server.key" -out "$certs/server.csr"
+printf 'subjectAltName=DNS:localhost\n' > "$certs/san.ext"
+openssl_quiet x509 -req -in "$certs/server.csr" -CA "$certs/ca.crt" -CAkey "$certs/ca.key" -CAcreateserial -days 1 \
+  -extfile "$certs/san.ext" -out "$certs/server.crt"
+[[ -s "$certs/server.crt" ]] || die "could not create the test TLS certificates (is openssl installed?)"
+
+log "starting Postgres ($PG_IMAGE, TLS on)"
 docker network create "$name" >/dev/null
+# Postgres refuses a private key that others can read, so the key is copied
+# to a postgres-owned 0600 file before the normal entrypoint starts.
 docker run -d --name "$name" --network "$name" --network-alias pg \
   -e POSTGRES_PASSWORD -p 127.0.0.1::5432 \
   --tmpfs /var/lib/postgresql:rw,size=512m \
-  "$PG_IMAGE" >/dev/null
+  -v "$certs:/certs-src:ro" \
+  --entrypoint bash "$PG_IMAGE" -c '
+    install -d -o postgres -g postgres -m 0700 /var/lib/postgresql/certs
+    install -o postgres -g postgres -m 0600 /certs-src/server.key /certs-src/server.crt /var/lib/postgresql/certs/
+    exec docker-entrypoint.sh postgres -c ssl=on \
+      -c ssl_cert_file=/var/lib/postgresql/certs/server.crt -c ssl_key_file=/var/lib/postgresql/certs/server.key' >/dev/null
+export TEST_DB_CA_FILE="$certs/ca.crt" TEST_DB_WRONG_CA_FILE="$certs/wrong-ca.crt"
 
 # pg_isready over TCP: during first-start initialisation the image runs a
 # temporary server on the Unix socket only, so a socket check would pass too early.
