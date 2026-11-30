@@ -20,7 +20,11 @@ describe('loadConfig', () => {
       port: 5432,
       database: 'products',
       user: 'products_app',
+      authMode: 'password',
       password: 'pw',
+      region: null,
+      sslMode: 'disable',
+      sslRootCert: null,
     });
   });
 
@@ -47,13 +51,10 @@ describe('loadConfig', () => {
     assert.equal(cfg.port, 9090);
     assert.equal(cfg.logLevel, 'debug');
     assert.equal(cfg.shutdownDrainSeconds, 0);
-    assert.deepEqual({ ...cfg.db }, {
-      host: 'postgres',
-      port: 6543,
-      database: 'products_test',
-      user: 'someone',
-      password: 'pw',
-    });
+    assert.deepEqual(
+      { host: cfg.db.host, port: cfg.db.port, database: cfg.db.database, user: cfg.db.user, password: cfg.db.password },
+      { host: 'postgres', port: 6543, database: 'products_test', user: 'someone', password: 'pw' },
+    );
   });
 
   it('is read-only, including the db section', () => {
@@ -125,6 +126,48 @@ describe('the database password (a secret)', () => {
     } catch (err) {
       assert.doesNotMatch(err.message, /hunter2/);
     }
+  });
+});
+
+describe('database auth and TLS modes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'products-tls-'));
+  const ca = join(dir, 'ca.pem');
+  writeFileSync(ca, '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n');
+  const IAM = { ...AUTH, DB_AUTH_MODE: 'iam', AWS_REGION: 'ap-south-1', DB_SSL_MODE: 'verify-full', DB_SSL_ROOT_CERT_FILE: ca };
+
+  it('password mode with TLS', () => {
+    const { db } = loadConfig({ ...PW, DB_SSL_MODE: 'verify-full', DB_SSL_ROOT_CERT_FILE: ca });
+    assert.equal(db.sslMode, 'verify-full');
+    assert.match(db.sslRootCert, /BEGIN CERTIFICATE/);
+  });
+
+  it('iam mode: no password at all, a region, TLS', () => {
+    const { db } = loadConfig(IAM);
+    assert.equal(db.authMode, 'iam');
+    assert.equal(db.password, null);
+    assert.equal(db.region, 'ap-south-1');
+  });
+
+  it('iam mode refuses a leftover password (nobody should think it is used)', () => {
+    assert.throws(() => loadConfig({ ...IAM, DB_PASSWORD: 'x' }), /must not be set with DB_AUTH_MODE=iam/);
+  });
+
+  it('iam mode needs AWS_REGION and verify-full', () => {
+    assert.throws(() => loadConfig({ ...IAM, AWS_REGION: '' }), /AWS_REGION must be set/);
+    assert.throws(() => loadConfig({ ...IAM, DB_SSL_MODE: 'disable' }), /needs DB_SSL_MODE=verify-full/);
+  });
+
+  it('verify-full needs a readable PEM CA file', () => {
+    assert.throws(() => loadConfig({ ...PW, DB_SSL_MODE: 'verify-full' }), /DB_SSL_ROOT_CERT_FILE must be set/);
+    assert.throws(() => loadConfig({ ...PW, DB_SSL_MODE: 'verify-full', DB_SSL_ROOT_CERT_FILE: join(dir, 'nope') }), /cannot read/);
+    const notPem = join(dir, 'x.txt');
+    writeFileSync(notPem, 'hello');
+    assert.throws(() => loadConfig({ ...PW, DB_SSL_MODE: 'verify-full', DB_SSL_ROOT_CERT_FILE: notPem }), /not a PEM certificate/);
+  });
+
+  it('rejects unknown modes', () => {
+    assert.throws(() => loadConfig({ ...PW, DB_AUTH_MODE: 'IAM' }), /DB_AUTH_MODE must be password or iam, got "IAM"/);
+    assert.throws(() => loadConfig({ ...PW, DB_SSL_MODE: 'require' }), /DB_SSL_MODE must be disable or verify-full/);
   });
 });
 

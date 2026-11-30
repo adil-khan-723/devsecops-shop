@@ -8,6 +8,7 @@ DROP, DELETE or TRUNCATE anything.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
@@ -22,19 +23,32 @@ from app.config import DbConfig
 from app.tracing import child_span, local_tracer
 
 
-def create_pool(db: DbConfig) -> AsyncConnectionPool:
+def create_pool(db: DbConfig, iam_token: Callable[[], Awaitable[str]] | None = None) -> AsyncConnectionPool:
+    """iam_token (DB_AUTH_MODE=iam): makes a fresh token, see iam.py."""
+    if db.auth_mode == "iam" and iam_token is None:
+        raise ValueError("DB_AUTH_MODE=iam needs an IAM token source")
+    tls = {"sslmode": "verify-full", "sslrootcert": db.ssl_root_cert} if db.ssl_mode == "verify-full" else {"sslmode": "disable"}
     conninfo = make_conninfo(
         host=db.host,
         port=db.port,
         dbname=db.database,
         user=db.user,
-        password=db.password,
         application_name="orders",  # shows up in pg_stat_activity
         connect_timeout=3,  # fail fast when the database is unreachable
         options="-c statement_timeout=5000",  # the server cancels any query running > 5 s
+        **tls,  # verify-full: signed by our CA AND for db.host, so nobody in between can catch a token
+        **({"password": db.password} if db.auth_mode == "password" else {}),
     )
+
+    async def fresh_token() -> dict[str, str]:
+        # Called for EVERY new connection: a token lives 15 minutes, pooled
+        # connections longer, so each connection gets its own. (Open ones stay valid.)
+        assert iam_token is not None
+        return {"password": await iam_token()}
+
     return AsyncConnectionPool(
         conninfo,
+        kwargs=fresh_token if db.auth_mode == "iam" else None,
         min_size=1,
         max_size=10,  # per replica (RDS t4g.micro allows ~80 connections in total)
         timeout=3,  # how long a request waits for a free connection

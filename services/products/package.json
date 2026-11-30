@@ -15,6 +15,7 @@
     "test:integration": "../../scripts/with-test-deps.sh products node --test"
   },
   "dependencies": {
+    "@aws-sdk/rds-signer": "3.1181.0",
     "@opentelemetry/api": "1.10.0",
     "@opentelemetry/context-async-hooks": "3.1.1",
     "@opentelemetry/core": "3.1.1",

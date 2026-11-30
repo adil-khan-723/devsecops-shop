@@ -19,13 +19,7 @@ export function loadConfig(env = process.env) {
     port: parsePort(env), //      PORT
     logLevel: 'info', //          LOG_LEVEL: debug | info | warn | error
     shutdownDrainSeconds: 3, //   SHUTDOWN_DRAIN_SECONDS: report "not ready" this long before stopping
-    db: {
-      host: env.DB_HOST || 'localhost', //     DB_HOST
-      port: 5432, //                           DB_PORT
-      database: env.DB_NAME || 'products', //  DB_NAME
-      user: env.DB_USER || 'products_app', //  DB_USER: the app role, never the owner
-      password: secret(env, 'DB_PASSWORD'), // DB_PASSWORD_FILE (preferred) or DB_PASSWORD
-    },
+    db: dbConfig(env),
     // REDIS_HOST unset = no cache (every read goes to Postgres). When set, a
     // password is required: our Redis always runs with one.
     redis: env.REDIS_HOST
@@ -51,10 +45,6 @@ export function loadConfig(env = process.env) {
     cfg.shutdownDrainSeconds = intInRange('SHUTDOWN_DRAIN_SECONDS', env.SHUTDOWN_DRAIN_SECONDS, 0, MAX_DRAIN_SECONDS);
   }
 
-  if (env.DB_PORT) {
-    cfg.db.port = intInRange('DB_PORT', env.DB_PORT, 1, 65535);
-  }
-
   if (env.REDIS_PORT && cfg.redis) {
     cfg.redis.port = intInRange('REDIS_PORT', env.REDIS_PORT, 1, 65535);
   }
@@ -68,6 +58,67 @@ export function loadConfig(env = process.env) {
   Object.freeze(cfg.auth.clientIds);
   Object.freeze(cfg.auth);
   return Object.freeze(cfg);
+}
+
+/**
+ * The database connection. The same image runs everywhere; only these change.
+ *   DB_HOST, DB_PORT, DB_NAME, DB_USER   where, and as which role (the app role, never the owner)
+ *   DB_AUTH_MODE   password (local, default): DB_PASSWORD_FILE or DB_PASSWORD
+ *                  iam (AWS RDS): no password at all. A 15-minute IAM token is
+ *                  made for every new connection from the pod's AWS identity.
+ *                  Needs AWS_REGION and TLS.
+ *   DB_SSL_MODE    disable (default) | verify-full: TLS, checking that the
+ *                  server's certificate is signed by DB_SSL_ROOT_CERT_FILE (the
+ *                  RDS CA bundle) AND is for DB_HOST. IAM tokens are only ever
+ *                  sent over verify-full, so nobody in between can catch one.
+ */
+function dbConfig(env) {
+  const authMode = env.DB_AUTH_MODE || 'password';
+  if (authMode !== 'password' && authMode !== 'iam') {
+    throw new ConfigError(`DB_AUTH_MODE must be password or iam, got "${authMode}"`);
+  }
+  const sslMode = env.DB_SSL_MODE || 'disable';
+  if (sslMode !== 'disable' && sslMode !== 'verify-full') {
+    throw new ConfigError(`DB_SSL_MODE must be disable or verify-full, got "${sslMode}"`);
+  }
+
+  const db = {
+    host: env.DB_HOST || 'localhost',
+    port: env.DB_PORT ? intInRange('DB_PORT', env.DB_PORT, 1, 65535) : 5432,
+    database: env.DB_NAME || 'products',
+    user: env.DB_USER || 'products_app',
+    authMode,
+    password: null,
+    region: null,
+    sslMode,
+    sslRootCert: null,
+  };
+
+  if (authMode === 'iam') {
+    // A leftover password would be silently ignored; refuse it so nobody
+    // thinks it's in use (or forgets a secret that should be deleted).
+    if (env.DB_PASSWORD || env.DB_PASSWORD_FILE) {
+      throw new ConfigError('DB_PASSWORD/DB_PASSWORD_FILE must not be set with DB_AUTH_MODE=iam (there is no password)');
+    }
+    if (!env.AWS_REGION) throw new ConfigError('AWS_REGION must be set with DB_AUTH_MODE=iam');
+    if (sslMode !== 'verify-full') throw new ConfigError('DB_AUTH_MODE=iam needs DB_SSL_MODE=verify-full');
+    db.region = env.AWS_REGION;
+  } else {
+    db.password = secret(env, 'DB_PASSWORD');
+  }
+
+  if (sslMode === 'verify-full') {
+    if (!env.DB_SSL_ROOT_CERT_FILE) throw new ConfigError('DB_SSL_ROOT_CERT_FILE must be set with DB_SSL_MODE=verify-full');
+    try {
+      db.sslRootCert = readFileSync(env.DB_SSL_ROOT_CERT_FILE, 'utf8');
+    } catch (err) {
+      throw new ConfigError(`DB_SSL_ROOT_CERT_FILE: cannot read "${env.DB_SSL_ROOT_CERT_FILE}" (${err.code})`);
+    }
+    if (!db.sslRootCert.includes('-----BEGIN CERTIFICATE-----')) {
+      throw new ConfigError(`DB_SSL_ROOT_CERT_FILE: "${env.DB_SSL_ROOT_CERT_FILE}" is not a PEM certificate`);
+    }
+  }
+  return db;
 }
 
 /**

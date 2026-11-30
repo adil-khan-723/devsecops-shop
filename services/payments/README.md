@@ -23,6 +23,7 @@ It keeps no state. The same `orderId` always gets the same `chargeId` and the sa
 | `PAYMENTS_FAILURE_RATE` | `0` | Share of charges that fail with 503, 0.0–1.0 (demo: flaky provider) |
 | `PAYMENTS_DECLINE_ABOVE_CENTS` | `500000` | Charges above this are declined (`insufficient_funds`) |
 | `SHUTDOWN_DRAIN_SECONDS` | `3` | After SIGTERM, report "not ready" this long before stopping |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | (unset = traces not sent) | Where to send traces, e.g. `http://otel-lgtm:4318`. Each request's span continues orders' trace; log lines carry `trace_id` |
 
 Invalid values stop the service at startup with a clear error.
 

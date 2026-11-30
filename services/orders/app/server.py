@@ -46,7 +46,8 @@ class DrainingServer(uvicorn.Server):
         self._log.info(
             "started",
             port=self._cfg.port,
-            db={"host": db.host, "port": db.port, "database": db.database, "user": db.user},  # never the password
+            db={"host": db.host, "port": db.port, "database": db.database, "user": db.user,  # never the password
+                "auth_mode": db.auth_mode, "ssl_mode": db.ssl_mode},
             products_url=self._cfg.products_url,
             payments_url=self._cfg.payments_url,
         )
@@ -80,7 +81,12 @@ def run(env: Mapping[str, str] = os.environ) -> int:
     http = httpx2.AsyncClient(trust_env=False, follow_redirects=False, limits=httpx2.Limits(max_connections=50))
     tracer_provider = create_tracer_provider(env)
     tracer = tracer_provider.get_tracer("orders")
-    pool = create_pool(cfg.db)
+    iam_token = None
+    if cfg.db.auth_mode == "iam":
+        from app.iam import rds_token_source
+
+        iam_token = rds_token_source(cfg.db)
+    pool = create_pool(cfg.db, iam_token)
     repo = OrdersRepo(pool, tracer)
     metrics = create_metrics()
     service = OrderService(

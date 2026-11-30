@@ -25,10 +25,15 @@ class DbConfig:
     port: int
     database: str
     user: str
-    password: str
+    password: str | None  # None in iam mode: there is no password
+    auth_mode: str = "password"  # password | iam
+    region: str | None = None  # iam mode: for signing the token
+    ssl_mode: str = "disable"  # disable | verify-full
+    ssl_root_cert: str | None = None  # verify-full: path to the CA bundle (the RDS one on AWS)
 
     def __repr__(self) -> str:  # never print the password, even by accident
-        return f"DbConfig(host={self.host!r}, port={self.port}, database={self.database!r}, user={self.user!r})"
+        return (f"DbConfig(host={self.host!r}, port={self.port}, database={self.database!r}, user={self.user!r}, "
+                f"auth_mode={self.auth_mode!r}, ssl_mode={self.ssl_mode!r})")
 
 
 @dataclass(frozen=True)
@@ -62,13 +67,7 @@ def load_config(env: Mapping[str, str]) -> Config:
         port=parse_port(env),
         log_level=log_level,
         shutdown_drain_seconds=_int(env, "SHUTDOWN_DRAIN_SECONDS", 3, 0, 60),
-        db=DbConfig(
-            host=env.get("DB_HOST") or "localhost",
-            port=_int(env, "DB_PORT", 5432, 1, 65535),
-            database=env.get("DB_NAME") or "orders",
-            user=env.get("DB_USER") or "orders_app",  # the app role, never the owner
-            password=_secret(env, "DB_PASSWORD"),
-        ),
+        db=_db(env),
         auth=_auth(env),
         # Other services, by their in-cluster (or compose) names.
         products_url=_url(env, "PRODUCTS_URL", "http://products:8080", base=True),
@@ -77,6 +76,60 @@ def load_config(env: Mapping[str, str]) -> Config:
         # so PAYMENTS_LATENCY_MS=5000 (the slow-dependency demo) ends in a 504.
         products_timeout_ms=_int(env, "PRODUCTS_TIMEOUT_MS", 2000, 100, 30000),
         payments_timeout_ms=_int(env, "PAYMENTS_TIMEOUT_MS", 3000, 100, 30000),
+    )
+
+
+def _db(env: Mapping[str, str]) -> DbConfig:
+    """The database connection (same rules as products, see services/products/src/config.js):
+      DB_AUTH_MODE  password (local): DB_PASSWORD_FILE or DB_PASSWORD.
+                    iam (AWS RDS): no password; a 15-minute IAM token per new
+                    connection, from the pod's AWS identity. Needs AWS_REGION and TLS.
+      DB_SSL_MODE   disable | verify-full: TLS, and the server certificate must be
+                    signed by DB_SSL_ROOT_CERT_FILE (the RDS CA bundle) AND be for DB_HOST.
+    """
+    auth_mode = env.get("DB_AUTH_MODE") or "password"
+    if auth_mode not in ("password", "iam"):
+        raise ConfigError(f'DB_AUTH_MODE must be password or iam, got "{auth_mode}"')
+    ssl_mode = env.get("DB_SSL_MODE") or "disable"
+    if ssl_mode not in ("disable", "verify-full"):
+        raise ConfigError(f'DB_SSL_MODE must be disable or verify-full, got "{ssl_mode}"')
+
+    password = region = None
+    if auth_mode == "iam":
+        # A leftover password would be silently ignored: refuse it, so nobody thinks it's in use.
+        if env.get("DB_PASSWORD") or env.get("DB_PASSWORD_FILE"):
+            raise ConfigError("DB_PASSWORD/DB_PASSWORD_FILE must not be set with DB_AUTH_MODE=iam (there is no password)")
+        if not env.get("AWS_REGION"):
+            raise ConfigError("AWS_REGION must be set with DB_AUTH_MODE=iam")
+        if ssl_mode != "verify-full":
+            raise ConfigError("DB_AUTH_MODE=iam needs DB_SSL_MODE=verify-full")
+        region = env["AWS_REGION"]
+    else:
+        password = _secret(env, "DB_PASSWORD")
+
+    root_cert = None
+    if ssl_mode == "verify-full":
+        root_cert = env.get("DB_SSL_ROOT_CERT_FILE")
+        if not root_cert:
+            raise ConfigError("DB_SSL_ROOT_CERT_FILE must be set with DB_SSL_MODE=verify-full")
+        try:
+            with open(root_cert, encoding="utf-8") as f:
+                pem = f.read()
+        except OSError as err:
+            raise ConfigError(f'DB_SSL_ROOT_CERT_FILE: cannot read "{root_cert}" ({type(err).__name__})') from None
+        if "-----BEGIN CERTIFICATE-----" not in pem:
+            raise ConfigError(f'DB_SSL_ROOT_CERT_FILE: "{root_cert}" is not a PEM certificate')
+
+    return DbConfig(
+        host=env.get("DB_HOST") or "localhost",
+        port=_int(env, "DB_PORT", 5432, 1, 65535),
+        database=env.get("DB_NAME") or "orders",
+        user=env.get("DB_USER") or "orders_app",  # the app role, never the owner
+        password=password,
+        auth_mode=auth_mode,
+        region=region,
+        ssl_mode=ssl_mode,
+        ssl_root_cert=root_cert,
     )
 
 

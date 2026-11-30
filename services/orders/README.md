@@ -2,7 +2,7 @@
 
 Orders service (Python 3.15, FastAPI). Customers place orders and see their own orders. Contract: [`api/openapi.yaml`](../../api/openapi.yaml) (tag `orders`) and [`api/internal.yaml`](../../api/internal.yaml) (health and metrics).
 
-> **Status:** P1.4 complete. Still to come in P1.5: OpenTelemetry tracing and IAM database auth for RDS.
+> **Status:** complete for Phase 1 (P1.4 + P1.5: tracing, IAM database auth, TLS).
 
 ## Routes
 | Route | Who | What |
@@ -36,7 +36,12 @@ The order is kept in every case, so "My Orders" shows what happened. `X-Request-
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `SHUTDOWN_DRAIN_SECONDS` | `3` | After SIGTERM, report "not ready" this long before stopping (0–60) |
 | `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` | `localhost` / `5432` / `orders` / `orders_app` | Postgres; the app role, never the owner |
-| `DB_PASSWORD_FILE` / `DB_PASSWORD` | | The password: a file (preferred, a mounted secret) or the value. Exactly one |
+| `DB_PASSWORD_FILE` / `DB_PASSWORD` | | The password: a file (preferred, a mounted secret) or the value. Exactly one (password mode) |
+| `DB_AUTH_MODE` | `password` | `password` (local) or `iam` (AWS RDS: no password; a 15-minute IAM token per new connection from the pod's identity; needs `AWS_REGION` and `verify-full`; a password setting is then an error) |
+| `DB_SSL_MODE` | `disable` | `disable` or `verify-full`: TLS, and the certificate must be signed by `DB_SSL_ROOT_CERT_FILE` **and** be for `DB_HOST` |
+| `DB_SSL_ROOT_CERT_FILE` | | `verify-full`: the CA bundle (on AWS, the RDS one) |
+| `AWS_REGION` | | `iam` mode: the region the token is signed for |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | (unset = traces not sent) | Where to send traces, e.g. `http://otel-lgtm:4318`. Every request still gets a trace ID in its logs |
 | `JWT_ISSUER` | **required** | Token issuer; must equal the token's `iss` |
 | `JWT_JWKS_URL` | `<issuer>/.well-known/jwks.json` | The IdP's public keys |
 | `JWT_CLIENT_IDS` | **required** | Comma-separated app clients whose tokens are accepted |
@@ -44,6 +49,9 @@ The order is kept in every case, so "My Orders" shows what happened. `X-Request-
 | `PRODUCTS_TIMEOUT_MS` / `PAYMENTS_TIMEOUT_MS` | `2000` / `3000` | How long to wait for them (100–30000) |
 
 Invalid values stop the service at startup with a clear message. It starts even if Postgres is down; `/readyz` says "not ready" until it's reachable.
+
+## Tracing
+A server span per request (continuing the caller's `traceparent`); the calls to products and payments are child spans that send `traceparent` on, so all three services land in **one trace**. Queries are spans too (SQL text only, never values); probes aren't traced. Every log line carries `trace_id` and `span_id`.
 
 ## Shared behaviour (same as products and payments)
 JSON logs (`ts`, `level`, `service`, `msg`, `request_id`, `user_id`; uvicorn's and psycopg's own messages too), one `request` line per request, validated `X-Request-Id`, the contract's `Error` shape everywhere (FastAPI's default 422 is replaced by 400), strict input (unknown fields and type conversions rejected, JSON only, 64 KiB max), no `/docs` or `/openapi.json`, three-step graceful shutdown with exit 0 (stock uvicorn would re-raise SIGTERM and exit 143).

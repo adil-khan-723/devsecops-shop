@@ -37,7 +37,12 @@ export async function run({ env = process.env, logStream, signals = process, poo
     // The pool connects lazily: the service starts even if Postgres is down,
     // and /readyz says "not ready" until it's reachable.
     const { createPool } = await import('./db.js');
-    pool = createPool(config.db);
+    let iamToken;
+    if (config.db.authMode === 'iam') {
+      const { rdsTokenSource } = await import('./iam.js');
+      iamToken = await rdsTokenSource(config.db);
+    }
+    pool = createPool(config.db, { iamToken });
   }
   if (redis === undefined && config.redis) {
     const { createRedisClient } = await import('./cache.js');
@@ -58,11 +63,11 @@ export async function run({ env = process.env, logStream, signals = process, poo
   // unreachable from outside the container, even with `docker run -p`.
   await app.listen({ host: '0.0.0.0', port: config.port });
   state.ready = true;
-  const { host, port, database, user } = config.db; // never the password
+  const { host, port, database, user, authMode, sslMode } = config.db; // never the password
   app.log.info(
     {
       port: config.port,
-      db: { host, port, database, user },
+      db: { host, port, database, user, auth_mode: authMode, ssl_mode: sslMode },
       cache: config.redis ? { host: config.redis.host, port: config.redis.port, ttl_seconds: config.cacheTtlSeconds } : 'off',
     },
     'started',

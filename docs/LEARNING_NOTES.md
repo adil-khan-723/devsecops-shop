@@ -268,6 +268,17 @@ Sessions so far: 2026-11-28 → 29 (Lessons 1, 1b–1e, the checkpoint and its r
 - **Framework defaults, again:** stock uvicorn re-raises SIGTERM after shutting down (exit 143, and any code after it never runs). FastAPI publishes `/docs` and `/openapi.json` and answers validation errors with its own 422 format. All three changed to match our contract and the other services. Tests prove each.
 - **Read what tools tell you:** pytest was set to treat warnings as errors, which surfaced the httpx deprecation and PyJWT's refusal to create HMAC keys shorter than 32 bytes (a safety feature).
 
+
+## 22. Shared behaviour: tracing, IAM DB auth, TLS (P1.5, 2026-11-30)
+- **A trace is one request's journey; a span is one timed step in it.** Each service starts a *server* span for the request it receives and *client* spans for the calls it makes. The `traceparent` header (W3C standard: `00-<trace id>-<parent span id>-01`) carries the trace ID to the next service, so orders → products and orders → payments become ONE trace. Proven in Tempo: the slow-payments request showed orders 3018 ms ⊃ orders' call to payments 3011 ms ⊃ payments' own span 3002 ms, next to products' 1 ms (a Redis hit, no database).
+- **Logs ↔ traces:** every log line carries `trace_id` (and `span_id`), so Grafana can jump from a log line to its trace. The request ID is also a span attribute, so Tempo can find a trace from the ID a user reports.
+- **Record the query, not the data:** spans hold the SQL text with placeholders (`WHERE id = $1`), never the values (customer IDs, emails). Telemetry is also data that can leak.
+- **Don't trace probes:** `/healthz` and friends run every few seconds; tracing them would bury real traffic.
+- **Tests caught three silent failures:** (1) OpenTelemetry JS 3.x processors take `{ exporter }`; the 2.x call creates a processor with no exporter: no error, simply no traces. (2) The exporter read `process.env` itself, not our config: now the URL is passed explicitly. (3) A "doesn't hang" test passed even with bug (1), so it was replaced by one that proves spans arrive at a stand-in collector. A test that can't fail proves nothing.
+- **IAM database auth:** no password exists. The token is a URL **signed locally** with the pod's temporary AWS credentials (`…?Action=connect&DBUser=orders_app&X-Amz-Expires=900&X-Amz-Signature=…`), valid 15 minutes, for one user on one host. It's made per **new connection**, because pooled connections outlive 15 minutes (an open connection stays valid after its token expires).
+- **TLS verify-full = two checks:** the certificate is signed by a CA we trust (the RDS bundle) AND it's for the host we asked for. Tested against a TLS Postgres: right CA + `localhost` → TLSv1.3; wrong CA → refused; right CA but `127.0.0.1` (the certificate says `localhost`) → refused. The hostname check is what stops someone with a valid certificate for a *different* server.
+- **Make unsafe combinations impossible:** `iam` without TLS, or with a leftover password, is a startup error, not a warning.
+
 ---
 
 ## Misconceptions corrected (keep an eye on these)
