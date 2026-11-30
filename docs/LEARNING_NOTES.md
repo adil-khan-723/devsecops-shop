@@ -278,6 +278,7 @@ Sessions so far: 2026-11-28 → 29 (Lessons 1, 1b–1e, the checkpoint and its r
 - **IAM database auth:** no password exists. The token is a URL **signed locally** with the pod's temporary AWS credentials (`…?Action=connect&DBUser=orders_app&X-Amz-Expires=900&X-Amz-Signature=…`), valid 15 minutes, for one user on one host. It's made per **new connection**, because pooled connections outlive 15 minutes (an open connection stays valid after its token expires).
 - **TLS verify-full = two checks:** the certificate is signed by a CA we trust (the RDS bundle) AND it's for the host we asked for. Tested against a TLS Postgres: right CA + `localhost` → TLSv1.3; wrong CA → refused; right CA but `127.0.0.1` (the certificate says `localhost`) → refused. The hostname check is what stops someone with a valid certificate for a *different* server.
 - **Make unsafe combinations impossible:** `iam` without TLS, or with a leftover password, is a startup error, not a warning.
+- **New dependencies bring their dependencies' bugs:** adding tracing to payments pulled in gRPC, which pulled in `golang.org/x/net` 0.59.0 with 2 High CVEs. Trivy on the image caught it (the image grew 20.7 → 28.6 MB too). Fix in Go: require the patched version yourself (`go get golang.org/x/net@v0.63.0`); Go uses the highest version anyone in the tree asks for. This is exactly what Dependabot (P2.4) automates and what the Trivy gate in `main.yml` would have blocked.
 
 
 ## 23. The frontend (P1.6, 2026-11-30)
