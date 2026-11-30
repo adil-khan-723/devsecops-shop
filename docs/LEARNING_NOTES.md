@@ -279,6 +279,16 @@ Sessions so far: 2026-11-28 → 29 (Lessons 1, 1b–1e, the checkpoint and its r
 - **TLS verify-full = two checks:** the certificate is signed by a CA we trust (the RDS bundle) AND it's for the host we asked for. Tested against a TLS Postgres: right CA + `localhost` → TLSv1.3; wrong CA → refused; right CA but `127.0.0.1` (the certificate says `localhost`) → refused. The hostname check is what stops someone with a valid certificate for a *different* server.
 - **Make unsafe combinations impossible:** `iam` without TLS, or with a leftover password, is a startup error, not a warning.
 
+
+## 23. The frontend (P1.6, 2026-11-30)
+- **PKCE in one sentence:** the app sends the login page a *hash* of a random secret, and later proves it started the login by sending the secret itself; a stolen `?code=` from the URL is useless without that secret, which never left the tab. That's how a public app (no client secret possible: anyone can read its JavaScript) logs in safely.
+- **Runtime config (`/config.json`) vs build-time:** one build runs everywhere, like one Docker image; only the config file differs per environment. Nothing in it is secret.
+- **The UI hides, the API decides:** the Admin page is hidden for non-admins, but that's convenience. The services check the token and the group themselves (a 403 otherwise).
+- **Idempotency from the browser's side:** no answer → retry with the SAME key (safe, never charges twice); a real answer (paid/declined/failed) → that order exists, a new try uses a NEW key. The checkout screen follows exactly this, and says so to the user.
+- **CSP-friendly by construction:** no inline `<script>`, no `style=""`, no `dangerouslySetInnerHTML`. React escapes text, so a product named `<script>…` is shown, never run (tested).
+- **No open redirect:** after login the app only goes back to a path on this site (`//evil.test` → `/`).
+- **Dependencies that ship vs dependencies that build:** 136 packages to build and test, only 5 in the browser bundle. The browser ones are the ones that face attackers.
+
 ---
 
 ## Misconceptions corrected (keep an eye on these)
