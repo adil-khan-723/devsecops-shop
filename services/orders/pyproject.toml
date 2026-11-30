@@ -1,0 +1,36 @@
+[project]
+name = "orders"
+version = "0.0.0"
+description = "Orders service: place orders (idempotent), list and get the caller's own orders"
+requires-python = "==3.15.*"
+# Exact versions, like save-exact in npm: upgrades happen on purpose (Dependabot
+# PRs), not silently. uv.lock pins every sub-dependency too, with hashes.
+dependencies = [
+    "fastapi==0.165.0",
+    "uvicorn==0.55.0",            # plain, not uvicorn[standard]: no uvloop/httptools/watchfiles
+    "psycopg[binary]==3.3.9",     # Postgres driver; the binary wheel bundles libpq
+    "psycopg-pool==3.3.3",
+    "pyjwt[crypto]==2.15.1",      # JWT verification (RS256 needs cryptography)
+    "prometheus-client==0.26.0",
+    "httpx2==2.16.2",             # calls to products, payments and the JWKS URL (also what Starlette's TestClient uses)
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+]
+
+[tool.uv]
+# Not a library: don't build or install "orders" itself as a package.
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]   # import `app` and the shared helpers in tests/conftest.py
+addopts = "-ra --strict-markers"
+filterwarnings = ["error"]   # a warning in tests is a bug until proven otherwise
+
+[tool.coverage.run]
+source = ["app"]
+patch = ["subprocess"]   # also measure the real `python -m app` processes started by test_main.py

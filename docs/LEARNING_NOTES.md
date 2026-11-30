@@ -257,6 +257,17 @@ Sessions so far: 2026-11-28 → 29 (Lessons 1, 1b–1e, the checkpoint and its r
 - **Order matters in a request pipeline:** Fastify validates the body *before* `preHandler`, so auth there let strangers see validation details. Auth moved to `onRequest` (before the body is read). A test caught it.
 - **Partner API keys are not authentication.** The gateway uses the key only to pick the usage plan (rate/quota); the client-credentials **token** proves who the partner is, and the service checks its scope.
 
+
+## 21. The orders service (P1.4, 2026-11-30)
+- **Idempotency, end to end:** the client sends a fresh UUID per new order in `Idempotency-Key` and the **same** key on a retry. The server stores key + a fingerprint (SHA-256) of the body. Same key + same body → the stored answer (`Idempotent-Replayed: true`), no second charge. Same key + different body → 409. Keys are **per customer**, so nobody can replay someone else's order by guessing a key.
+- **Race-safe by the database, not by code:** the order is saved as `pending` *before* charging, and `UNIQUE (user_sub, idempotency_key)` decides who wins if two retries arrive together (tested: 8 simultaneous → exactly 1 order). Checking "does it exist?" in code first is not enough on its own: two requests can both see "no".
+- **Never trust the client with prices.** The body has only product IDs and quantities (unknown fields rejected); prices come from products. Name and price are copied into the order, so later catalog changes don't rewrite history.
+- **Failure is part of the design:** declined → 402, too slow → 504, broken → 502, and the order is kept each time with a status the customer can see. The Phase 1 demo is exactly this: payments slowed to 5 s, orders gives up at 3 s with 504 and the request ID.
+- **Python packaging with uv:** `pyproject.toml` (what we want) + `uv.lock` (exact versions + hashes of all 33 packages) = Python's `package.json` + `package-lock.json`. uv also installs the pinned Python (3.15.2) itself.
+- **Check a new package before installing it:** Starlette asked for `httpx2`. Typo-squats look exactly like that, so the check was: who publishes it (httpx's author, `github.com/pydantic/httpx2`), does Starlette's own code import it (yes). Then we switched the whole service to it, so there's one HTTP library to patch, not two.
+- **Framework defaults, again:** stock uvicorn re-raises SIGTERM after shutting down (exit 143, and any code after it never runs). FastAPI publishes `/docs` and `/openapi.json` and answers validation errors with its own 422 format. All three changed to match our contract and the other services. Tests prove each.
+- **Read what tools tell you:** pytest was set to treat warnings as errors, which surfaced the httpx deprecation and PyJWT's refusal to create HMAC keys shorter than 32 bytes (a safety feature).
+
 ---
 
 ## Misconceptions corrected (keep an eye on these)
