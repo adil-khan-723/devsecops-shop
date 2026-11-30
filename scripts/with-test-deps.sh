@@ -9,8 +9,9 @@
 # Everything is deleted afterwards, pass or fail.
 #
 # Usage
-#   scripts/with-test-deps.sh <service> <command> [args...]
+#   scripts/with-test-deps.sh <service>[,<service>...] <command> [args...]
 #   scripts/with-test-deps.sh products node --test   (what `npm run test:integration` does)
+#   scripts/with-test-deps.sh products,orders ...    (both databases migrated)
 #
 # The command gets these environment variables:
 #   TEST_DB_HOST, TEST_DB_PORT            where Postgres listens (127.0.0.1, random port)
@@ -33,12 +34,13 @@ die() { printf 'with-test-deps: %s\n' "$*" >&2; exit 2; }
 log() { printf 'with-test-deps: %s\n' "$*" >&2; }
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-(( $# >= 2 )) || die "usage: $0 <service> <command> [args...]"
-svc="$1"; shift
-migrations="$ROOT/services/$svc/migrations"
-[[ -d "$migrations" ]] || die "no migrations folder at services/$svc/migrations"
+(( $# >= 2 )) || die "usage: $0 <service>[,<service>...] <command> [args...]"
+IFS=, read -r -a services <<< "$1"; shift
+for svc in "${services[@]}"; do
+  [[ -d "$ROOT/services/$svc/migrations" ]] || die "no migrations folder at services/$svc/migrations"
+done
 
-name="shop-testdeps-$svc-$$"
+name="shop-testdeps-$$"
 tmp="$(mktemp -d)"  # private (0700) folder for the Redis config file
 cleanup() {
   docker rm -f "$name" "$name-redis" >/dev/null 2>&1 || true
@@ -80,18 +82,20 @@ log "bootstrap.sql (run twice: the second run proves it's idempotent)"
 bootstrap >/dev/null
 bootstrap >/dev/null
 
-log "flyway migrate ($svc, as ${svc}_owner)"
-owner_pw_var="${svc^^}_OWNER_PASSWORD"
-export FLYWAY_PASSWORD="${!owner_pw_var}"
-docker run --rm --network "$name" \
-  -v "$migrations:/flyway/migrations:ro" \
-  -e FLYWAY_LOCATIONS=filesystem:/flyway/migrations \
-  -e FLYWAY_URL="jdbc:postgresql://pg:5432/$svc" \
-  -e FLYWAY_USER="${svc}_owner" \
-  -e FLYWAY_PASSWORD \
-  -e REDGATE_DISABLE_TELEMETRY=true \
-  "$FLYWAY_IMAGE" -q migrate
-unset FLYWAY_PASSWORD
+for svc in "${services[@]}"; do
+  log "flyway migrate ($svc, as ${svc}_owner)"
+  owner_pw_var="${svc^^}_OWNER_PASSWORD"
+  export FLYWAY_PASSWORD="${!owner_pw_var}"
+  docker run --rm --network "$name" \
+    -v "$ROOT/services/$svc/migrations:/flyway/migrations:ro" \
+    -e FLYWAY_LOCATIONS=filesystem:/flyway/migrations \
+    -e FLYWAY_URL="jdbc:postgresql://pg:5432/$svc" \
+    -e FLYWAY_USER="${svc}_owner" \
+    -e FLYWAY_PASSWORD \
+    -e REDGATE_DISABLE_TELEMETRY=true \
+    "$FLYWAY_IMAGE" -q migrate
+  unset FLYWAY_PASSWORD
+done
 
 log "starting Redis ($REDIS_IMAGE)"
 # The password goes in a config file, not on redis-server's command line

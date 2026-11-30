@@ -67,6 +67,11 @@ GO_SHA256="7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
 NODE_VERSION="26.13.1"
 NODE_SHA256="518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778"
 
+# uv: Python package and project manager (lock file with hashes, pinned
+# Python versions). Builds and tests the orders service (added P1.4).
+UV_VERSION="0.13.10"
+UV_SHA256="bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c"
+
 # hadolint: Dockerfile linter, used by pre-commit and for reviews (added P1.9).
 HADOLINT_VERSION="2.15.1"
 HADOLINT_SHA256="c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507"
@@ -77,7 +82,7 @@ HADOLINT_SHA256="c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c50
 # for a local developer tool.
 PRE_COMMIT_VERSION="4.7.0"
 
-ALL_TOOLS=(aws terraform kubectl helm kind argocd gh yq pre-commit trivy cosign go node hadolint)
+ALL_TOOLS=(aws terraform kubectl helm kind argocd gh yq pre-commit trivy cosign go node uv hadolint)
 
 # Where things get installed. Overridable, e.g. to test in a throwaway folder.
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
@@ -285,6 +290,18 @@ install_node() {
   ok "installed $BIN_DIR/node, npm, npx (files in $NODE_INSTALL_DIR)"
 }
 
+install_uv() {
+  already uv "uv $UV_VERSION" uv --version && return 0
+  # Checksums: .../releases/download/<v>/uv-x86_64-unknown-linux-gnu.tar.gz.sha256,
+  # cross-checked against the "digest" GitHub recorded for the upload.
+  local f="$TMP/uv.tar.gz"
+  download "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" "$f"
+  verify "$f" "$UV_SHA256"
+  tar -xzf "$f" -C "$TMP"
+  install_bin "$TMP/uv-x86_64-unknown-linux-gnu/uv" uv
+  install_bin "$TMP/uv-x86_64-unknown-linux-gnu/uvx" uvx
+}
+
 install_hadolint() {
   already hadolint "$HADOLINT_VERSION" hadolint --version && return 0
   # hadolint publishes no checksum file. The hash above is the SHA-256 that
@@ -308,7 +325,7 @@ print_versions() {
     pre-commit "$PRE_COMMIT_VERSION" \
     trivy "$TRIVY_VERSION"       cosign "$COSIGN_VERSION" \
     go "$GO_VERSION"             node "$NODE_VERSION" \
-    hadolint "$HADOLINT_VERSION"
+    uv "$UV_VERSION"             hadolint "$HADOLINT_VERSION"
 }
 
 check_prerequisites() {
