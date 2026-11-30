@@ -1,0 +1,52 @@
+# The frontend container's web server (local only: docker-compose and kind).
+# In staging there is no container: CloudFront + S3 serve the same files with
+# the same rules (PROJECT_GOAL §5.2), so local testing means something.
+{
+	admin off
+	persist_config off
+	auto_https off
+}
+
+:8080 {
+	root * /srv
+	encode zstd gzip
+	log {
+		output stdout
+		format json
+	}
+	header {
+		X-Content-Type-Options nosniff
+		-Server
+	}
+
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+	@config path /config.json
+	header @config Cache-Control "no-store"
+	@page not path /assets/* /config.json /healthz
+	header @page Cache-Control "no-cache"
+
+	@spa {
+		not path *.*
+		not path /healthz
+	}
+	rewrite @spa /index.html
+
+	file_server
+
+	# Errors (a missing /assets/x.js, a missing config.json) take a separate
+	# path that skips the rules above, so they get their own: never cached
+	# (a cached 404 could outlive the next deploy), same safety headers.
+	handle_errors {
+		header {
+			Cache-Control "no-store"
+			X-Content-Type-Options nosniff
+			-Server
+		}
+		respond "{err.status_code} {err.status_text}"
+	}
+}

@@ -1,0 +1,10 @@
+*
+!package.json
+!package-lock.json
+!.npmrc
+!index.html
+!tsconfig.json
+!tsconfig.node.json
+!vite.config.ts
+!src/
+!Caddyfile
