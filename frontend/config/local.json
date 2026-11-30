@@ -1,7 +1,7 @@
 {
   "apiBase": "/api",
   "oidc": {
-    "authority": "http://localhost:8080/auth/default",
+    "authority": "http://localhost:8080/auth",
     "clientId": "frontend-client",
     "scope": "openid email shop/orders.read shop/orders.write"
   }

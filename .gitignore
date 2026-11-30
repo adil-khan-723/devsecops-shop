@@ -64,3 +64,7 @@ zap-report*
 .DS_Store
 *.swp
 .claude/settings.local.json
+
+# --- Local stack (docker-compose) ---------------------------------------------
+# Generated passwords (scripts/local-secrets.sh): never commit them.
+local/secrets/
