@@ -13,6 +13,9 @@ dependencies = [
     "pyjwt[crypto]==2.15.1",      # JWT verification (RS256 needs cryptography)
     "prometheus-client==0.26.0",
     "httpx2==2.16.2",             # calls to products, payments and the JWKS URL (also what Starlette's TestClient uses)
+    "opentelemetry-api==1.45.2",
+    "opentelemetry-sdk==1.45.2",
+    "opentelemetry-exporter-otlp-proto-http==1.45.2",
 ]
 
 [dependency-groups]

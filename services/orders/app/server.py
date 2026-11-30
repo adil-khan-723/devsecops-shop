@@ -20,6 +20,7 @@ from app.db import OrdersRepo, create_pool
 from app.log import Log, setup_logging
 from app.metrics import create_metrics
 from app.service import OrderService
+from app.tracing import create_tracer_provider
 
 
 class DrainingServer(uvicorn.Server):
@@ -77,13 +78,15 @@ def run(env: Mapping[str, str] = os.environ) -> int:
     # trust_env=False: ignore HTTP_PROXY & co., so no environment variable can
     # silently route our calls through someone's proxy.
     http = httpx2.AsyncClient(trust_env=False, follow_redirects=False, limits=httpx2.Limits(max_connections=50))
+    tracer_provider = create_tracer_provider(env)
+    tracer = tracer_provider.get_tracer("orders")
     pool = create_pool(cfg.db)
-    repo = OrdersRepo(pool)
+    repo = OrdersRepo(pool, tracer)
     metrics = create_metrics()
     service = OrderService(
         repo,
-        ProductsClient(http, cfg.products_url, cfg.products_timeout_ms),
-        PaymentsClient(http, cfg.payments_url, cfg.payments_timeout_ms),
+        ProductsClient(http, cfg.products_url, cfg.products_timeout_ms, tracer),
+        PaymentsClient(http, cfg.payments_url, cfg.payments_timeout_ms, tracer),
         metrics,
         log,
     )
@@ -100,7 +103,7 @@ def run(env: Mapping[str, str] = os.environ) -> int:
     state = State()
     deps = Deps(repo=repo, service=service, verify=make_verifier(cfg.auth, RemoteKeys(cfg.auth.jwks_url, http)),
                 startup=startup, shutdown=shutdown)
-    app = create_app(log, deps, metrics, state=state)
+    app = create_app(log, deps, metrics, state=state, tracer=tracer)
     server = DrainingServer(
         uvicorn.Config(
             app,
@@ -117,6 +120,8 @@ def run(env: Mapping[str, str] = os.environ) -> int:
         cfg=cfg,
     )
     server.run()
+    # Send the spans still waiting in the batch, so the last requests' traces aren't lost.
+    tracer_provider.shutdown()
     if not server.started:
         return 1
     log.info("stopped cleanly")

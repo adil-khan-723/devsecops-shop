@@ -16,6 +16,8 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
+from app.tracing import current_ids
+
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 user_id_var: ContextVar[str | None] = ContextVar("user_id", default=None)
 
@@ -34,6 +36,8 @@ class JsonFormatter(logging.Formatter):
             line["request_id"] = rid
         if (uid := user_id_var.get()) is not None:
             line["user_id"] = uid
+        if (ids := current_ids()) is not None:  # a log line leads straight to its trace
+            line["trace_id"], line["span_id"] = ids
         if record.name not in ("orders", "root"):
             line["logger"] = record.name  # e.g. "uvicorn.error", "psycopg.pool"
         line.update(getattr(record, "fields", {}))
@@ -83,4 +87,8 @@ def setup_logging(level: str, stream: Any = None) -> Log:
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         logging.getLogger(name).handlers[:] = []
         logging.getLogger(name).propagate = True
+    # The HTTP client logs every outbound request at INFO; our spans and
+    # warnings already cover those calls, so only its warnings get through.
+    for name in ("httpx2", "httpcore2"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     return Log(logging.getLogger("orders"))

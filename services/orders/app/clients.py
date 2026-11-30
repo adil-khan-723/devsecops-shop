@@ -1,7 +1,8 @@
 """Calls to the other services: products (prices) and payments (charges).
 
-Each call has its own timeout, and passes X-Request-Id on, so one request ID
-ties together the log lines of orders, products and payments. The user's token
+Each call has its own timeout, and passes on X-Request-Id (one ID across all
+three services' logs) and `traceparent` (one trace across all three services),
+inside a CLIENT span, so the trace shows exactly how long each call took. The user's token
 is NOT forwarded: the products read is public and payments is internal, so
 neither needs it (least privilege).
 """
@@ -14,7 +15,10 @@ from uuid import UUID
 
 import httpx2
 
+from opentelemetry.trace import Tracer
+
 from app.log import request_id_var
+from app.tracing import child_span, inject, local_tracer
 
 
 class DependencyTimeout(Exception):
@@ -40,18 +44,27 @@ class Charge:
 
 
 def _headers() -> dict[str, str]:
+    """X-Request-Id and traceparent for the call we're about to make (call inside its span)."""
     rid = request_id_var.get()
-    return {"x-request-id": rid} if rid else {}
+    return dict(inject({"x-request-id": rid} if rid else {}))
 
 
 class ProductsClient:
-    def __init__(self, http: httpx2.AsyncClient, base_url: str, timeout_ms: int) -> None:
+    def __init__(self, http: httpx2.AsyncClient, base_url: str, timeout_ms: int, tracer: Tracer | None = None) -> None:
         self._http, self._base, self._timeout = http, base_url, timeout_ms / 1000
+        self._tracer = tracer or local_tracer()
 
     async def get(self, product_id: str) -> Product | None:
         """The product with its current price, or None if it doesn't exist."""
+        url = f"{self._base}/api/products/{product_id}"
+        with child_span(self._tracer, "GET products", {"http.request.method": "GET", "url.full": url, "peer.service": "products"}) as span:
+            product = await self._get(url, product_id)
+            span.set_attribute("product.found", product is not None)
+            return product
+
+    async def _get(self, url: str, product_id: str) -> Product | None:
         try:
-            resp = await self._http.get(f"{self._base}/api/products/{product_id}", headers=_headers(), timeout=self._timeout)
+            resp = await self._http.get(url, headers=_headers(), timeout=self._timeout)
         except httpx2.TimeoutException:
             raise DependencyTimeout(f"products did not answer within {self._timeout:g} s") from None
         except httpx2.HTTPError as err:
@@ -76,10 +89,20 @@ _DECLINE_REASON = re.compile(r"[a-z_]{1,40}")
 
 
 class PaymentsClient:
-    def __init__(self, http: httpx2.AsyncClient, base_url: str, timeout_ms: int) -> None:
+    def __init__(self, http: httpx2.AsyncClient, base_url: str, timeout_ms: int, tracer: Tracer | None = None) -> None:
         self._http, self._base, self._timeout = http, base_url, timeout_ms / 1000
+        self._tracer = tracer or local_tracer()
 
     async def charge(self, *, order_id: UUID, amount_cents: int, customer_id: str) -> Charge:
+        # In the slow-payments demo, THIS span is the long bar in Grafana's trace view.
+        attributes = {"http.request.method": "POST", "url.full": f"{self._base}/internal/charge", "peer.service": "payments",
+                      "order_id": str(order_id), "amount_cents": amount_cents}
+        with child_span(self._tracer, "POST payments /internal/charge", attributes) as span:
+            charge = await self._charge(order_id, amount_cents, customer_id)
+            span.set_attribute("payment.status", charge.status)
+            return charge
+
+    async def _charge(self, order_id: UUID, amount_cents: int, customer_id: str) -> Charge:
         body = {"orderId": str(order_id), "amountCents": amount_cents, "currency": "USD", "customerId": customer_id}
         try:
             resp = await self._http.post(f"{self._base}/internal/charge", json=body, headers=_headers(), timeout=self._timeout)

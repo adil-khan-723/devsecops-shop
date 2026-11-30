@@ -16,7 +16,10 @@ from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
+from opentelemetry.trace import Tracer
+
 from app.config import DbConfig
+from app.tracing import child_span, local_tracer
 
 
 def create_pool(db: DbConfig) -> AsyncConnectionPool:
@@ -72,8 +75,13 @@ _ORDER_COLUMNS = "id, status, total_cents, currency, request_hash, error_code, d
 
 
 class OrdersRepo:
-    def __init__(self, pool: AsyncConnectionPool) -> None:
+    def __init__(self, pool: AsyncConnectionPool, tracer: Tracer | None = None) -> None:
         self._pool = pool
+        self._tracer = tracer or local_tracer()
+
+    def _span(self, name: str, sql: str):  # type: ignore[no-untyped-def]
+        # Only the SQL text (with %s placeholders) is recorded, never the values.
+        return child_span(self._tracer, f"pg {name}", {"db.system.name": "postgresql", "db.query.text": " ".join(sql.split())})
 
     async def ping(self) -> None:
         async with self._pool.connection(timeout=1) as conn:
@@ -90,14 +98,18 @@ class OrdersRepo:
         """Saves the order as "pending", before charging. False if another request
         with the same key got there first (the UNIQUE constraint decides, so two
         simultaneous retries can't both create an order)."""
+        sql = """INSERT INTO orders (id, user_sub, status, total_cents, idempotency_key, request_hash)
+                 VALUES (%s, %s, 'pending', %s, %s, %s)
+                 ON CONFLICT (user_sub, idempotency_key) DO NOTHING
+                 RETURNING id"""
+        with self._span("INSERT orders", sql):
+            return await self._create_pending(sql, order_id, user_sub, key, request_hash, lines, total_cents)
+
+    async def _create_pending(
+        self, sql: str, order_id: UUID, user_sub: str, key: UUID, request_hash: str, lines: list[Line], total_cents: int
+    ) -> bool:
         async with self._pool.connection() as conn, conn.transaction():
-            cur = await conn.execute(
-                """INSERT INTO orders (id, user_sub, status, total_cents, idempotency_key, request_hash)
-                   VALUES (%s, %s, 'pending', %s, %s, %s)
-                   ON CONFLICT (user_sub, idempotency_key) DO NOTHING
-                   RETURNING id""",
-                (order_id, user_sub, total_cents, key, request_hash),
-            )
+            cur = await conn.execute(sql, (order_id, user_sub, total_cents, key, request_hash))
             if await cur.fetchone() is None:
                 return False
             async with conn.cursor() as items:
@@ -121,12 +133,11 @@ class OrdersRepo:
         charge_id: str | None = None,
     ) -> None:
         """Records how payment ended. Only a pending order can be finished."""
-        async with self._pool.connection() as conn:
-            await conn.execute(
-                """UPDATE orders SET status = %s, error_code = %s, decline_reason = %s, charge_id = %s, updated_at = now()
-                   WHERE id = %s AND status = 'pending'""",
-                (status, error_code, decline_reason, charge_id, order_id),
-            )
+        sql = """UPDATE orders SET status = %s, error_code = %s, decline_reason = %s, charge_id = %s, updated_at = now()
+                 WHERE id = %s AND status = 'pending'"""
+        with self._span("UPDATE orders", sql):
+            async with self._pool.connection() as conn:
+                await conn.execute(sql, (status, error_code, decline_reason, charge_id, order_id))
 
     async def list_for_user(self, user_sub: str, limit: int) -> list[StoredOrder]:
         """The customer's orders, newest first ("pending" ones are still being placed: not shown)."""
@@ -141,6 +152,10 @@ class OrdersRepo:
         return rows[0] if rows else None
 
     async def _orders(self, where: str, params: tuple[object, ...]) -> list[StoredOrder]:
+        with self._span("SELECT orders", f"SELECT {_ORDER_COLUMNS} FROM orders {where}"):
+            return await self._select_orders(where, params)
+
+    async def _select_orders(self, where: str, params: tuple[object, ...]) -> list[StoredOrder]:
         async with self._pool.connection() as conn:
             cur = conn.cursor(row_factory=dict_row)
             await cur.execute(f"SELECT {_ORDER_COLUMNS} FROM orders {where}", params)  # `where` is always a constant above

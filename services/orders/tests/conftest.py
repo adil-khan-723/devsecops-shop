@@ -171,7 +171,7 @@ class Harness:
 
 @pytest.fixture
 def make_app(tokens: TokenKit) -> Callable[..., Harness]:
-    def build(env: dict[str, str] | None = None, *, keys: Any = None, ready: bool = True) -> Harness:
+    def build(env: dict[str, str] | None = None, *, keys: Any = None, ready: bool = True, tracer: Any = None) -> Harness:
         cfg = load_config({**REQUIRED_ENV, **(env or {})})
         logs = io.StringIO()
         log = setup_logging(cfg.log_level, stream=logs)
@@ -179,14 +179,14 @@ def make_app(tokens: TokenKit) -> Callable[..., Harness]:
         http = httpx2.AsyncClient(transport=httpx2.MockTransport(services.handler))
         service = OrderService(
             repo,  # type: ignore[arg-type]
-            ProductsClient(http, "http://products:8080", cfg.products_timeout_ms),
-            PaymentsClient(http, "http://payments:8080", cfg.payments_timeout_ms),
+            ProductsClient(http, "http://products:8080", cfg.products_timeout_ms, tracer),
+            PaymentsClient(http, "http://payments:8080", cfg.payments_timeout_ms, tracer),
             metrics,
             log,
         )
         state = State(ready=ready)
         deps = Deps(repo=repo, service=service, verify=make_verifier(cfg.auth, keys or tokens.keys))  # type: ignore[arg-type]
-        app = create_app(log, deps, metrics, state=state)
+        app = create_app(log, deps, metrics, state=state, tracer=tracer)
         return Harness(TestClient(app, raise_server_exceptions=False), repo, services, state, logs)
 
     return build

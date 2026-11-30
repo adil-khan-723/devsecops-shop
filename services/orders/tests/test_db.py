@@ -164,16 +164,23 @@ class TestThroughHttp:
         from app.service import OrderService
         from conftest import REQUIRED_ENV, FakeServices
 
+        from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+        from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+        from app.tracing import create_tracer_provider
+
+        exporter = InMemorySpanExporter()
+        tracer = create_tracer_provider({}, [SimpleSpanProcessor(exporter)]).get_tracer("orders")
         cfg, metrics = load_config(REQUIRED_ENV), create_metrics()
         log = setup_logging("info", stream=io.StringIO())
         http = httpx2.AsyncClient(transport=httpx2.MockTransport(FakeServices().handler))
         pool = create_pool(db("orders_app", "ORDERS_APP_PASSWORD"))
-        repo = OrdersRepo(pool)
+        repo = OrdersRepo(pool, tracer)
         service = OrderService(repo, ProductsClient(http, "http://products:8080", 2000),
                                PaymentsClient(http, "http://payments:8080", 3000), metrics, log)
         deps = Deps(repo=repo, service=service, verify=make_verifier(cfg.auth, tokens.keys),
                     startup=lambda: pool.open(wait=True), shutdown=pool.close)
-        app = create_app(log, deps, metrics, state=State(ready=True))
+        app = create_app(log, deps, metrics, state=State(ready=True), tracer=tracer)
 
         user = f"http-{uuid.uuid4()}"
         token, key = tokens.sign(sub=user), str(uuid.uuid4())
@@ -189,3 +196,11 @@ class TestThroughHttp:
             listed = client.get("/api/orders", headers=bearer(token)).json()["items"]
             assert [o["id"] for o in listed] == [first.json()["id"]]
             assert client.get(f"/api/orders/{first.json()['id']}", headers=bearer(token)).json() == first.json()
+
+        # Each query is a span under the request; the SQL text is recorded, never the values.
+        db_spans = [s for s in exporter.get_finished_spans() if s.name.startswith("pg ")]
+        assert {s.name for s in db_spans} == {"pg SELECT orders", "pg INSERT orders", "pg UPDATE orders"}
+        for span in db_spans:
+            assert span.parent is not None, f"{span.name} is a child of its request"
+            assert "%s" in span.attributes["db.query.text"]
+            assert user not in json.dumps(dict(span.attributes)), "no values (like the customer ID) in spans"
