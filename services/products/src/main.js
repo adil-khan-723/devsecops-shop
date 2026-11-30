@@ -28,7 +28,7 @@ export async function healthcheck(env = process.env) {
  * @param {import('node:events').EventEmitter} [opts.signals]  process, or a fake in tests
  * @param {import('pg').Pool} [opts.pool]  a fake in tests; by default a real pool from the config
  */
-export async function run({ env = process.env, logStream, signals = process, pool, redis } = {}) {
+export async function run({ env = process.env, logStream, signals = process, pool, redis, tracerProvider } = {}) {
   const config = loadConfig(env);
   // Loaded here, not at the top: the healthcheck runs every 10 s and only needs
   // config.js, so it shouldn't pay for loading Fastify and pg each time.
@@ -43,8 +43,12 @@ export async function run({ env = process.env, logStream, signals = process, poo
     const { createRedisClient } = await import('./cache.js');
     redis = createRedisClient(config.redis);
   }
+  if (!tracerProvider) {
+    const { createTracerProvider } = await import('./tracing.js');
+    tracerProvider = await createTracerProvider(env);
+  }
   const state = { ready: false };
-  const app = buildApp({ config, pool, redis: redis ?? null, state, logStream });
+  const app = buildApp({ config, pool, redis: redis ?? null, state, logStream, tracer: tracerProvider.getTracer('products') });
   // Not awaited: the service doesn't wait for Redis. Until it's connected,
   // cache calls fail fast and reads go to Postgres.
   redis?.connect().catch(() => {}); // failures are reported by watchRedis
@@ -74,6 +78,8 @@ export async function run({ env = process.env, logStream, signals = process, poo
   state.ready = false;
   await sleep(config.shutdownDrainSeconds * 1000);
   await app.close(); // also closes the database pool (onClose hook in app.js)
+  // Send the spans still waiting in the batch, so the last requests' traces aren't lost.
+  await tracerProvider.shutdown().catch((err) => app.log.warn({ err: { message: err.message } }, 'could not flush the last spans'));
   app.log.info('stopped cleanly');
 }
 

@@ -6,6 +6,7 @@
 // traffic without it, just a little slower.
 
 import { createClient } from '@redis/client';
+import { childSpan } from './tracing.js';
 
 // Longer than a healthy Redis ever takes (~1 ms), short enough that a sick
 // one can't slow requests down noticeably.
@@ -60,9 +61,13 @@ export function watchRedis(client, log) {
  * @param {number} opts.ttlSeconds
  * @param {import('prom-client').Counter} opts.counter  products_cache_operations_total
  * @param {object} opts.log
+ * @param {import('@opentelemetry/api').Tracer} [opts.tracer]  each Redis call becomes a span
  */
-export function createCache({ client, ttlSeconds, counter, log }) {
+export function createCache({ client, ttlSeconds, counter, log, tracer }) {
   const count = (op, result) => counter.inc({ op, result });
+  // In a trace, a cache HIT shows as one quick "redis GET"; a miss as a GET plus a "pg SELECT".
+  const span = (op, key, fn) =>
+    tracer ? childSpan(tracer, `redis ${op}`, { 'db.system.name': 'redis', 'db.operation.name': op, 'cache.key': key }, fn) : fn();
 
   return {
     enabled: client !== null,
@@ -71,7 +76,7 @@ export function createCache({ client, ttlSeconds, counter, log }) {
     async get(key) {
       if (!client) return undefined;
       try {
-        const raw = await client.get(key);
+        const raw = await span('GET', key, () => client.get(key));
         count('get', raw === null ? 'miss' : 'hit');
         return raw === null ? undefined : JSON.parse(raw);
       } catch {
@@ -83,7 +88,7 @@ export function createCache({ client, ttlSeconds, counter, log }) {
     async set(key, value) {
       if (!client) return;
       try {
-        await client.set(key, JSON.stringify(value), { expiration: { type: 'EX', value: ttlSeconds } });
+        await span('SET', key, () => client.set(key, JSON.stringify(value), { expiration: { type: 'EX', value: ttlSeconds } }));
         count('set', 'ok');
       } catch {
         count('set', 'error');
@@ -93,7 +98,7 @@ export function createCache({ client, ttlSeconds, counter, log }) {
     async del(...keys) {
       if (!client) return;
       try {
-        await client.del(keys);
+        await span('DEL', keys.join(' '), () => client.del(keys));
         count('del', 'ok');
       } catch (err) {
         count('del', 'error');

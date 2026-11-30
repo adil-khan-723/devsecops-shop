@@ -14,6 +14,7 @@ import { createMetrics } from './metrics.js';
 import { productsRepo } from './products-repo.js';
 import { healthRoutes } from './routes/health.js';
 import { productRoutes } from './routes/products.js';
+import { localTracer, traceRequests, tracedPool } from './tracing.js';
 
 // A caller-supplied request ID is only trusted if it looks like an ID. Anything
 // else (too long, spaces, characters that could forge log lines) is replaced.
@@ -41,6 +42,7 @@ const CLIENT_ERRORS = {
  * @param {import('node:stream').Writable} [opts.logStream]  tests capture logs here
  * @param {number} [opts.readinessTimeoutMs]  how long /readyz waits for the database
  * @param {Function} [opts.tokenKeys]  public keys for JWTs; default: fetched from JWT_JWKS_URL
+ * @param {import('@opentelemetry/api').Tracer} [opts.tracer]  default: trace IDs, nothing exported
  */
 export function buildApp({
   config,
@@ -50,6 +52,7 @@ export function buildApp({
   logStream,
   readinessTimeoutMs = 1000,
   tokenKeys = remoteKeys(config.auth.jwksUrl),
+  tracer = localTracer(),
 }) {
   const metrics = createMetrics();
 
@@ -81,6 +84,7 @@ export function buildApp({
     reply.header('x-request-id', req.id);
     reply.header('x-content-type-options', 'nosniff');
   });
+  traceRequests(app, tracer); // after the request ID: the span records it
 
   // One access-log line + metrics per request, after the response is sent.
   app.addHook('onResponse', async (req, reply) => {
@@ -129,11 +133,13 @@ export function buildApp({
       }
     });
   }
-  const cache = createCache({ client: redis, ttlSeconds: config.cacheTtlSeconds, counter: metrics.cache, log: app.log });
+  const cache = createCache({ client: redis, ttlSeconds: config.cacheTtlSeconds, counter: metrics.cache, log: app.log, tracer });
 
   healthRoutes(app, { state, metrics, readinessTimeoutMs, pingDb: () => pool.query('SELECT 1') });
   const verify = createVerifier({ issuer: config.auth.issuer, clientIds: config.auth.clientIds, keys: tokenKeys });
-  productRoutes(app, { repo: productsRepo(pool), cache, verify });
+  // Queries made while handling a request become child spans (the readiness
+  // ping uses the plain pool: probes aren't traced).
+  productRoutes(app, { repo: productsRepo(tracedPool(pool, tracer)), cache, verify });
 
   return app;
 }

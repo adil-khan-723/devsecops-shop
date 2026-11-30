@@ -9,6 +9,7 @@ import { requireAuth } from '../auth.js';
 import { KEYS } from '../cache.js';
 import { sendError } from '../errors.js';
 import { UNIQUE_VIOLATION } from '../products-repo.js';
+import { inRequestSpan } from '../tracing.js';
 
 // The contract's ProductCreate. additionalProperties: false + our Ajv settings
 // = unknown fields are rejected, so a client can't sneak in e.g. "currency".
@@ -90,7 +91,7 @@ export function productRoutes(app, { repo, cache, verify }) {
       onRequest: requireAuth(verify, { group: 'admin' }),
       schema: { body: productCreate, response: { 201: product } },
     },
-    async (req, reply) => {
+    inRequestSpan(async (req, reply) => {
       let created;
       try {
         created = await repo.create(req.body);
@@ -108,7 +109,7 @@ export function productRoutes(app, { repo, cache, verify }) {
       req.log.info({ product_id: created.id, price_cents: created.priceCents }, 'product created');
       reply.code(201).header('location', `/api/products/${created.id}`);
       return created;
-    },
+    }),
   );
 
   app.get(
@@ -120,11 +121,11 @@ export function productRoutes(app, { repo, cache, verify }) {
       onRequest: requireAuth(verify, { scope: 'shop/partner.read' }),
       schema: { response: { 200: partnerCatalog } },
     },
-    async (req, reply) => {
+    inRequestSpan(async (req, reply) => {
       const { items } = await allProducts(reply);
       // Same data as the public list; the response schema drops "description".
       return { items, generatedAt: new Date().toISOString() };
-    },
+    }),
   );
 
   app.get(
@@ -140,7 +141,7 @@ export function productRoutes(app, { repo, cache, verify }) {
         },
       },
     },
-    async (req, reply) => {
+    inRequestSpan(async (req, reply) => {
       const { q } = req.query;
       if (q) {
         // Searches aren't cached: too many possible keys for too little gain.
@@ -148,19 +149,19 @@ export function productRoutes(app, { repo, cache, verify }) {
         return { items: await repo.list({ q }) };
       }
       return allProducts(reply);
-    },
+    }),
   );
 
   app.get(
     '/api/products/:id',
     { schema: { response: { 200: product } } },
-    async (req, reply) => {
+    inRequestSpan(async (req, reply) => {
       const { id } = req.params;
       // An ID that can't exist is simply "not found" (the contract lists only
       // 404 here), and it never reaches the database.
       const found = isProductId(id) ? await cached(cache, reply, KEYS.item(id), () => repo.get(id)) : null;
       if (!found) return sendError(reply, 404, 'NOT_FOUND', 'product not found'); // "not found" is never cached
       return found;
-    },
+    }),
   );
 }
