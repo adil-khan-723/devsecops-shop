@@ -4,14 +4,17 @@
 #   secrets    gitleaks over the whole git history
 #   SAST       semgrep: risky patterns in OUR code
 #   SCA        trivy fs: known-vulnerable dependencies (lockfiles), secrets, misconfig
-#              dependency review: vulnerable dependencies this PR ADDS
-#   IaC        checkov: Dockerfiles, OpenAPI, Terraform/Kubernetes once they exist
+#              (dependency review is left out: it needs the repo's dependency graph,
+#              which is off; see docs/PROGRESS.md "Known issues")
+#   IaC       checkov: Dockerfiles, OpenAPI, Terraform/Kubernetes once they exist
 #   images     hadolint + docker build (no push) + trivy image, per service
 #   other      squawk (changed migrations), redocly (API contracts), actionlint + zizmor (workflows)
 #
 # The gate for vulnerabilities is "fixable High/Critical": --ignore-unfixed, plus
 # .trivyignore.yaml for accepted risks (each with a reason and an expiry date).
 # Scanners that speak SARIF also upload their findings to the repo's Security tab.
+# Findings accepted in the code (`# nosemgrep`, `# checkov:skip`, each with its reason)
+# are left out of those uploads, so the Security tab lists only what needs action.
 
 name: pr
 
@@ -157,11 +160,14 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src:ro" -v "$RUNNER_TEMP:/out" -w /src
           semgrep/semgrep:1.187.0@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062
           semgrep scan --config p/default --metrics=off --disable-version-check --error --sarif-output=/out/semgrep.sarif
+      - name: leave out accepted findings (SARIF "suppressions")
+        if: ${{ !cancelled() }}
+        run: jq '(.runs[].results) |= map(select((.suppressions // []) == []))' "$RUNNER_TEMP/semgrep.sarif" > "$RUNNER_TEMP/semgrep.open.sarif"
       - name: upload to the Security tab
         if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          sarif_file: ${{ runner.temp }}/semgrep.sarif
+          sarif_file: ${{ runner.temp }}/semgrep.open.sarif
           category: semgrep
 
   # -------------------------------------------------------------------- SCA
@@ -196,20 +202,6 @@ jobs:
           sarif_file: ${{ runner.temp }}/trivy-fs.sarif
           category: trivy-fs
 
-  dependency-review:
-    name: new dependencies (dependency review)
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      # Compares the dependencies before and after this PR (GitHub's dependency graph)
-      # and fails if the PR ADDS one with a known High/Critical vulnerability.
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with:
-          fail-on-severity: high
-          show-patched-versions: true
-
   # -------------------------------------------------------------------- IaC
   iac:
     name: IaC + config (checkov)
@@ -228,11 +220,14 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src:ro" -v "$RUNNER_TEMP:/out" -w /src
           bridgecrew/checkov:3.4.12@sha256:a1953c4c33200d97bc71f740048cae5a5afa8a38fdd8f8fb82842e1e3071e3fb
           -d . --quiet --compact --skip-download -o cli -o sarif --output-file-path console,/out/checkov.sarif
+      - name: leave out accepted findings (SARIF "suppressions")
+        if: ${{ !cancelled() }}
+        run: jq '(.runs[].results) |= map(select((.suppressions // []) == []))' "$RUNNER_TEMP/checkov.sarif" > "$RUNNER_TEMP/checkov.open.sarif"
       - name: upload to the Security tab
         if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          sarif_file: ${{ runner.temp }}/checkov.sarif
+          sarif_file: ${{ runner.temp }}/checkov.open.sarif
           category: checkov
 
   # ----------------------------------------------------------------- images
