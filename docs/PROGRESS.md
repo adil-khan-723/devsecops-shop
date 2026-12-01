@@ -8,11 +8,11 @@
 | Field | Value |
 |---|---|
 | **Current phase** | Phase 1, in progress |
-| **Next task** | Oggy: P1.8 docker-compose, writing `local/` from Claude's verified reference (all four Dockerfiles done), then P1.8 docker-compose (references from Claude in chat). All Phase 1 application code is done. Oggy asked (2026-11-29) for Claude to build all remaining application code to the end of Phase 1 (P1.4, P1.5, P1.6) without stopping; Oggy's own files (products/orders/frontend Dockerfiles, compose) follow afterwards |
+| **Next task** | Oggy: P1.8, write the 5 files in `local/` (docker-compose.yml, Caddyfile, idp.json, otel-collector.yaml, .env.example) from Claude's verified reference; then Claude reviews, runs the stack and commits. After that: Phase 1 checkpoint questions, then Phase 2 (CI) |
 | **AWS staging state** | **DOWN** (never created) |
 | **Persistent AWS stack (bootstrap)** | not created |
 | **Spend so far** | $0 |
-| **Last updated** | 2026-11-30 (P1.3, P1.4, P1.5, P1.6 done: all Phase 1 app code) |
+| **Last updated** | 2026-12-01 (P1.9 done; P1.8 reference verified, waiting for Oggy's `local/` files) |
 
 ## Values to fill in (non-secret; never put secrets here)
 
