@@ -85,7 +85,14 @@ class StoredOrder:
     items: tuple[Line, ...]
 
 
-_ORDER_COLUMNS = "id, status, total_cents, currency, request_hash, error_code, decline_reason, created_at"
+# Every SELECT on orders, written out in full: the SQL text is always one of
+# these constants, and only the values (%s) come from the request.
+_SELECT_ORDERS = (
+    "SELECT id, status, total_cents, currency, request_hash, error_code, decline_reason, created_at FROM orders "
+)
+_BY_KEY = _SELECT_ORDERS + "WHERE user_sub = %s AND idempotency_key = %s"
+_MINE = _SELECT_ORDERS + "WHERE user_sub = %s AND status <> 'pending' ORDER BY created_at DESC, id LIMIT %s"
+_ONE_OF_MINE = _SELECT_ORDERS + "WHERE id = %s AND user_sub = %s AND status <> 'pending'"
 
 
 class OrdersRepo:
@@ -103,7 +110,7 @@ class OrdersRepo:
 
     async def find_by_key(self, user_sub: str, key: UUID) -> StoredOrder | None:
         """The order placed earlier with this Idempotency-Key, if any."""
-        rows = await self._orders("WHERE user_sub = %s AND idempotency_key = %s", (user_sub, key))
+        rows = await self._orders(_BY_KEY, (user_sub, key))
         return rows[0] if rows else None
 
     async def create_pending(
@@ -155,24 +162,23 @@ class OrdersRepo:
 
     async def list_for_user(self, user_sub: str, limit: int) -> list[StoredOrder]:
         """The customer's orders, newest first ("pending" ones are still being placed: not shown)."""
-        return await self._orders(
-            "WHERE user_sub = %s AND status <> 'pending' ORDER BY created_at DESC, id LIMIT %s", (user_sub, limit)
-        )
+        return await self._orders(_MINE, (user_sub, limit))
 
     async def get_for_user(self, user_sub: str, order_id: UUID) -> StoredOrder | None:
         """One order, only if it belongs to this customer. Someone else's order
         looks exactly like one that doesn't exist (the API answers 404 for both)."""
-        rows = await self._orders("WHERE id = %s AND user_sub = %s AND status <> 'pending'", (order_id, user_sub))
+        rows = await self._orders(_ONE_OF_MINE, (order_id, user_sub))
         return rows[0] if rows else None
 
-    async def _orders(self, where: str, params: tuple[object, ...]) -> list[StoredOrder]:
-        with self._span("SELECT orders", f"SELECT {_ORDER_COLUMNS} FROM orders {where}"):
-            return await self._select_orders(where, params)
+    async def _orders(self, query: str, params: tuple[object, ...]) -> list[StoredOrder]:
+        """query: one of the _SELECT_ORDERS constants above, never built from input."""
+        with self._span("SELECT orders", query):
+            return await self._select_orders(query, params)
 
-    async def _select_orders(self, where: str, params: tuple[object, ...]) -> list[StoredOrder]:
+    async def _select_orders(self, query: str, params: tuple[object, ...]) -> list[StoredOrder]:
         async with self._pool.connection() as conn:
             cur = conn.cursor(row_factory=dict_row)
-            await cur.execute(f"SELECT {_ORDER_COLUMNS} FROM orders {where}", params)  # `where` is always a constant above
+            await cur.execute(query, params)
             orders = await cur.fetchall()
             if not orders:
                 return []

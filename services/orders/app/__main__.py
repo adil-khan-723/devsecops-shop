@@ -19,7 +19,9 @@ def healthcheck(env: Mapping[str, str] = os.environ) -> int:
     doesn't load FastAPI, which it would otherwise do every 10 seconds."""
     try:
         port = parse_port(env)
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/readyz", timeout=2) as resp:  # noqa: S310 (fixed local URL)
+        # Fixed scheme and host; port is an int from parse_port, so no file:// or other hosts.
+        url = f"http://127.0.0.1:{port}/readyz"
+        with urllib.request.urlopen(url, timeout=2) as resp:  # noqa: S310  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
             return 0 if resp.status == 200 else 1
     except (ConfigError, OSError):
         return 1

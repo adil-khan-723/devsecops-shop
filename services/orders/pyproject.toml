@@ -7,7 +7,7 @@ requires-python = "==3.15.*"
 # PRs), not silently. uv.lock pins every sub-dependency too, with hashes.
 dependencies = [
     "fastapi==0.165.0",
-    "uvicorn==0.55.0",            # plain, not uvicorn[standard]: no uvloop/httptools/watchfiles
+    "uvicorn==0.54.0",            # plain, not uvicorn[standard]: no uvloop/httptools/watchfiles
     "psycopg[binary]==3.3.9",     # Postgres driver; the binary wheel bundles libpq
     "psycopg-pool==3.3.3",
     "pyjwt[crypto]==2.15.1",      # JWT verification (RS256 needs cryptography)
@@ -16,7 +16,7 @@ dependencies = [
     "opentelemetry-api==1.45.2",
     "opentelemetry-sdk==1.45.2",
     "opentelemetry-exporter-otlp-proto-http==1.45.2",
-    "botocore==1.44.15",
+    "botocore==1.44.10",
 ]
 
 [dependency-groups]
@@ -28,6 +28,10 @@ dev = [
 [tool.uv]
 # Not a library: don't build or install "orders" itself as a package.
 package = false
+# Supply-chain cooldown: never resolve a version published in the last 7 days.
+# Most malicious releases are caught and pulled within days; the same rule as
+# min-release-age in the npm services and `cooldown` in .github/dependabot.yml.
+exclude-newer = "7 days"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

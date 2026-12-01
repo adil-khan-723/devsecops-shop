@@ -33,7 +33,8 @@ describe('GET /api/products', () => {
     assert.equal(typeof res.json().items[0].priceCents, 'number', 'bigint string converted to a number');
     assert.equal(pool.calls.length, 1);
     assert.doesNotMatch(pool.calls[0].text, /WHERE/);
-    assert.equal(pool.calls[0].params, undefined);
+    assert.match(pool.calls[0].text, /LIMIT \$1$/);
+    assert.deepEqual(pool.calls[0].params, [100], 'at most 100 products (the contract\'s maxItems)');
   });
 
   it('?q= searches names, sending q as a parameter (never inside the SQL text)', async () => {
@@ -42,13 +43,14 @@ describe('GET /api/products', () => {
     const [call] = pool.calls;
     assert.match(call.text, /WHERE name ILIKE \$1/);
     assert.doesNotMatch(call.text, /DROP/);
-    assert.deepEqual(call.params, ["%key'; DROP TABLE products; --%"]);
+    assert.match(call.text, /LIMIT \$2$/);
+    assert.deepEqual(call.params, ["%key'; DROP TABLE products; --%", 100]);
   });
 
   it('?q= escapes LIKE wildcards, so "50%" means a literal 50%', async () => {
     const { app, pool } = setup();
     await app.inject('/api/products?q=50%25_off');
-    assert.deepEqual(pool.calls[0].params, ['%50\\%\\_off%']);
+    assert.deepEqual(pool.calls[0].params, ['%50\\%\\_off%', 100]);
   });
 
   it('an empty ?q= means no filter', async () => {
