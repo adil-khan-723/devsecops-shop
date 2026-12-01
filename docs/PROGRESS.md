@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Current phase** | Phase 1 done (all P1 tasks); checkpoint questions asked, waiting for Oggy's answers |
-| **Next task** | Oggy answers the Phase 1 checkpoint questions; then Phase 2: P2.1 `pr.yml` (Oggy writes it from Claude's reference; decide the Trivy-gate policy there, see Known issues) |
+| **Current phase** | Phase 2 next (Phase 1 done and checkpointed 2026-12-01) |
+| **Next task** | P2.1 `pr.yml`: Claude shows and explains the reference, Oggy writes it, Claude reviews and commits. Decide the Trivy-gate policy there (see Known issues) |
 | **AWS staging state** | **DOWN** (never created) |
 | **Persistent AWS stack (bootstrap)** | not created |
 | **Spend so far** | $0 |
@@ -38,7 +38,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` skipped (with rea
 - [-] P0.4 skeletons (folded into later tasks: `.gitignore` done in P0.2, `.dockerignore` → P1.9, `.env.example` → P1.8, README → P8.1. Folders appear with their first file, because Git doesn't track empty folders)
 - [x] P0.5 pre-commit hooks (gitleaks + file hygiene, SHA-pinned; `run --all-files` passes; fake AWS key commit blocked)
 
-**Phase 1: App on docker-compose** (done 2026-12-01; checkpoint asked, answers pending)
+**Phase 1: App on docker-compose** (done 2026-12-01; checkpoint: Q1 half right, Q2 partly right, Q3 and Q4 taught (DROP as orders_app shown failing live; Grafana request-ID walk-through), see LEARNING_NOTES misconceptions)
 - [x] P1.1 OpenAPI contract (`api/openapi.yaml` public, 7 routes; `api/internal.yaml` internal, 4 routes. Parsed with yq, all `$ref`s resolve. A full spec validator via `pipx run` was blocked by the permission check; add an OpenAPI lint step to `pr.yml` in P2.1)
 - [x] P1.2 payments (Go): `/internal/charge` (deterministic, so idempotent without state), health/ready/metrics, JSON logs, request ID, graceful shutdown, `healthcheck` subcommand. 93.8% test coverage, race-free. (P1.5's shared behaviour is done here except OTel tracing)
 - [x] P1.3 products (Node) (done 2026-11-29: steps 0 Node in installer · 1 skeleton · 2 Postgres + Flyway (V1 table, V2 20 products) + GET routes · 3 Redis cache-aside (60 s, `X-Cache`, fail-open) · 4 JWT verification + admin `POST /api/products` (cache cleared, audit log) · 5 partner feed. `npm test` 121 unit tests, `npm run test:integration` 141 incl. real Postgres + Redis, 98.7% lines)
@@ -148,7 +148,7 @@ _Initial decisions are in PROJECT_GOAL.md §13. Add new or changed decisions her
 ## Session log
 _Newest first. One short entry per session: date, what was done, where we stopped, the AWS state at the end._
 
-- **2026-11-30 → 12-01 (build session 4):** Oggy wrote the products and orders Dockerfiles from references (review caught a missing HEALTHCHECK and `.dockerignore`, and stale VS Code tabs overwriting files); Claude wrote the frontend Dockerfile/Caddyfile and then the `local/` compose files at Oggy's request. P1.9 and P1.8 done, so Phase 1 is complete. Oggy ran the stack and used the shop in his browser (first real PKCE login); 35/35 flow checks and the slow-payments Grafana demo passed on his machine. Taught: exec-form ENTRYPOINT, HEALTHCHECK, allowlist `.dockerignore`, file capabilities, compose ordering/secrets/`$$`/127.0.0.1 ports, why someone else's order is a 404. Stopped at: Phase 1 checkpoint questions. Local stack left running (stop: `docker compose -f local/docker-compose.yml down`). AWS: nothing created.
+- **2026-11-30 → 12-01 (build session 4):** Oggy wrote the products and orders Dockerfiles from references (review caught a missing HEALTHCHECK and `.dockerignore`, and stale VS Code tabs overwriting files); Claude wrote the frontend Dockerfile/Caddyfile and then the `local/` compose files at Oggy's request. P1.9 and P1.8 done, so Phase 1 is complete. Oggy ran the stack and used the shop in his browser (first real PKCE login); 35/35 flow checks and the slow-payments Grafana demo passed on his machine. Taught: exec-form ENTRYPOINT, HEALTHCHECK, allowlist `.dockerignore`, file capabilities, compose ordering/secrets/`$$`/127.0.0.1 ports, why someone else's order is a 404. Phase 1 checkpoint: Q1 half right (Trivy = prevent, not contain), Q2 partly right (why verify the signature again), Q3 and Q4 taught. Stopped at: P2.1 `pr.yml`. Local stack left running (stop: `docker compose -f local/docker-compose.yml down`). AWS: nothing created.
 
 - **2026-11-30 (build session 3):** Oggy asked Claude to build all remaining Phase 1 application code in one go. Done and pushed: P1.3 steps 3–5 (Redis cache, JWT + admin POST, partner feed), P1.4 orders (Python 3.15 via uv), P1.5 (OpenTelemetry in all three services, IAM DB auth + TLS verify-full, payments JSON 404/405), P1.6 frontend (React + PKCE). Verified across services: payments + products + orders on real Postgres/Redis 13/13; traces in grafana/otel-lgtm with Tempo finding the slow-payments trace by request ID across all three services. Caught along the way: Fastify validates before preHandler (auth moved to onRequest), OTel JS 3.x silently dropping spans with the 2.x constructor, uvicorn exiting 143 on SIGTERM, httpx deprecated in Starlette (→ httpx2, checked for typo-squatting), 2 High CVEs in golang.org/x/net brought in transitively by the OTLP exporter (upgraded; Trivy 0 everywhere). Oggy's payments Dockerfile still passes unchanged (image 20.7 → 28.6 MB with tracing). Stopped at: references for Oggy's products/orders/frontend Dockerfiles and the compose file. AWS: nothing created.
 
