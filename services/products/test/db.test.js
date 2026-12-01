@@ -36,14 +36,15 @@ describe('products database (real Postgres)', { skip }, () => {
   });
 
   describe('migrations', () => {
-    it('V1 and V2 ran successfully', async () => {
+    it('V1 and V2 ran first, and every migration so far succeeded (later ones may be added)', async () => {
       const { rows } = await owner.query(
         'SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank',
       );
-      assert.deepEqual(rows, [
+      assert.deepEqual(rows.slice(0, 2), [
         { version: '1', success: true },
         { version: '2', success: true },
       ]);
+      assert.ok(rows.every((r) => r.success), JSON.stringify(rows));
     });
 
     it('seeded 20 products', async () => {

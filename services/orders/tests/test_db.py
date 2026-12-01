@@ -48,10 +48,14 @@ def new_order(repo: OrdersRepo, user: str = "oggy-db-test", key: uuid.UUID | Non
 
 
 class TestMigrations:
-    def test_v1_ran(self):
+    def test_migrations_ran(self):
+        """V1 ran first, and every migration so far succeeded (later ones may be added)."""
         with connect(db("orders_owner", "ORDERS_OWNER_PASSWORD")) as conn:
-            rows = conn.execute("SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL").fetchall()
-        assert rows == [("1", True)]
+            rows = conn.execute(
+                "SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank"
+            ).fetchall()
+        assert rows[0] == ("1", True)
+        assert all(success for _, success in rows), rows
 
 
 class TestRepo:
