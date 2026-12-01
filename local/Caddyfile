@@ -1,0 +1,52 @@
+# The local edge: the ONE address the browser uses (http://localhost:8080).
+# It plays the parts CloudFront + API Gateway play in staging:
+#   /api/products*, /api/partner/*  -> products      (a fresh X-Request-Id, like API Gateway)
+#   /api/orders*                    -> orders
+#   /api/<anything else>            -> 404 in the API's Error shape
+#   /auth/*                         -> idp (the mock login server; Cognito in staging)
+#   everything else                 -> frontend, with the browser security headers
+{
+	admin off
+	persist_config off
+	auto_https off
+}
+
+:8080 {
+	log {
+		output stdout
+		format json
+	}
+	header -Server
+
+	@products path /api/products /api/products/* /api/partner/*
+	handle @products {
+		reverse_proxy products:8080 {
+			header_up X-Request-Id {http.request.uuid}
+		}
+	}
+
+	@orders path /api/orders /api/orders/*
+	handle @orders {
+		reverse_proxy orders:8080 {
+			header_up X-Request-Id {http.request.uuid}
+		}
+	}
+
+	handle /api/* {
+		header Content-Type application/json
+		respond `{"error":{"code":"NOT_FOUND","message":"no such route","requestId":"{http.request.uuid}"}}` 404
+	}
+
+	handle /auth/* {
+		reverse_proxy idp:8080
+	}
+
+	handle {
+		header {
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+			X-Frame-Options DENY
+			Referrer-Policy strict-origin-when-cross-origin
+		}
+		reverse_proxy frontend:8080
+	}
+}

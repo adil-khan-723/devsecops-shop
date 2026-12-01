@@ -1,0 +1,44 @@
+{
+  "interactiveLogin": true,
+  "httpServer": "NettyWrapper",
+  "tokenCallbacks": [
+    {
+      "issuerId": "auth",
+      "tokenExpiry": 3600,
+      "requestMappings": [
+        {
+          "requestParam": "grant_type",
+          "match": "client_credentials",
+          "claims": {
+            "sub": "${clientId}",
+            "token_use": "access",
+            "client_id": "${clientId}",
+            "scope": "shop/partner.read"
+          }
+        },
+        {
+          "requestParam": "subject",
+          "match": "oggy-admin",
+          "claims": {
+            "token_use": "access",
+            "client_id": "${clientId}",
+            "scope": "openid email shop/orders.read shop/orders.write",
+            "cognito:groups": ["admin"],
+            "email": "${subject}@example.test"
+          }
+        },
+        {
+          "requestParam": "subject",
+          "match": ".*",
+          "claims": {
+            "token_use": "access",
+            "client_id": "${clientId}",
+            "scope": "openid email shop/orders.read shop/orders.write",
+            "cognito:groups": ["customer"],
+            "email": "${subject}@example.test"
+          }
+        }
+      ]
+    }
+  ]
+}

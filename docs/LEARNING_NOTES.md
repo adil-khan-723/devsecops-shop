@@ -290,6 +290,30 @@ Sessions so far: 2026-11-28 → 29 (Lessons 1, 1b–1e, the checkpoint and its r
 - **No open redirect:** after login the app only goes back to a path on this site (`//evil.test` → `/`).
 - **Dependencies that ship vs dependencies that build:** 136 packages to build and test, only 5 in the browser bundle. The browser ones are the ones that face attackers.
 
+
+## 24. Dockerfiles for Node, Python and the frontend (P1.9, 2026-11-30)
+- **Exec form vs shell form:** `ENTRYPOINT ["/nodejs/bin/node", "src/server.js"]` (a JSON array) is handed to the kernel as-is (`execve`): no shell, your app is PID 1 and receives `SIGTERM` directly. `ENTRYPOINT node src/server.js` (plain text) becomes `/bin/sh -c "node src/server.js"`: it needs a shell (distroless has none) and `sh` becomes PID 1 and doesn't pass the stop signal on. `CMD` and anything after the image name in `docker run` are **appended** to ENTRYPOINT, so `docker run shop/orders healthcheck` runs `… healthcheck`.
+- **HEALTHCHECK without curl:** distroless has no curl, so each service has its own `healthcheck` subcommand that calls `/healthz`. Without a HEALTHCHECK, compose's `condition: service_healthy` refuses to start anything that waits on the service (seen in review).
+- **Allowlist `.dockerignore`:** start with `*` (ignore everything), then `!src/`, `!package.json`… Last matching line wins. Without it, `COPY . .` copied `.env` and `node_modules` into the image (seen in review).
+- **Pick the runtime by what's in it:** `python:3.15-slim` = shell + pip + apt (59 High/Critical); distroless cc + a standalone Python = no shell, no pip (0 fixable). distroless/python3 was rejected because it's Python 3.13, not the 3.15 we test.
+- **Trivy triage, two questions:** is there a fix (`fixed` vs `fix_deferred`)? Is it reachable (node bundles its own OpenSSL, so the system libssl CVE isn't used)? Unfixable + unreachable = document it, don't panic. Fixable = upgrade.
+- **File capabilities:** `cap_net_bind_service=p` (permitted only) vs `=ep` (also effective). Caddy's is `=p`, so it still starts with all capabilities dropped and `no-new-privileges`.
+- **Numeric `USER 65532`:** Kubernetes' `runAsNonRoot` can only verify a number; a name like `nonroot` can't be checked without reading the image's `/etc/passwd`.
+
+
+## 25. The local stack: docker-compose (P1.8, 2026-12-01)
+- **Compose vs Kubernetes:** compose = the whole shop with one command on a laptop, started in the right order. Kubernetes (Phase 3) does the same job for real clusters. Oggy's own summary, and right.
+- **Start order with `depends_on` conditions:** `service_started` (just running), `service_healthy` (its HEALTHCHECK passes), `service_completed_successfully` (a one-shot job exited 0). Chain here: postgres healthy → db-bootstrap exits 0 → flyway-products / flyway-orders exit 0 → products / orders start.
+- **Secrets as files:** compose's `secrets:` mounts each file at `/run/secrets/<name>`; the service reads it via a `*_FILE` variable. The value doesn't show up in `docker inspect` or `/proc/<pid>/environ`. Files 0644 (containers run as other users), folder 0700 (only you can open it), folder git-ignored.
+- **`$$` in a compose file** = a literal `$` for the container's shell. A single `$` is filled in by compose from your laptop's environment (that's how `${PAYMENTS_LATENCY_MS:-0}` works).
+- **`"127.0.0.1:8080:8080"`, not `"8080:8080"`:** the short form listens on every network interface, so anyone on the same Wi-Fi could open the shop and the otel-lgtm Grafana, which gives anonymous visitors admin rights.
+- **The edge (Caddy) plays CloudFront + API Gateway:** one origin for the app, `/api` and `/auth` (so no CORS), a fresh `X-Request-Id` per API call, the CSP on app pages, and a 404 in the API's error shape for unknown `/api` routes.
+- **Issuer vs JWKS URL:** the token says `iss = http://localhost:8080/auth` (the address the browser used), so the services must expect exactly that string, but *they* fetch the signing keys from `http://idp:8080/auth/jwks` (inside the Docker network, `localhost` would mean the container itself).
+- **Logs path = the Kubernetes path:** services print JSON to stdout → Docker writes it to a file → the collector reads the files → Loki. In Loki the request ID is *structured metadata*, so search `{service_name=~".+"} | request_id = "<id>"` (not `|= "<id>"`, which searches the log text).
+- **Seen live, slow payments:** 504 after 3.1 s; Loki found 6 lines from orders, products and payments (payments logged 499: "caller gave up"), all with one trace_id; Tempo showed 12 spans with the payments call taking 3001 ms. From the request ID on screen to the slow service in two clicks.
+- **Someone else's order is a 404, even for an admin:** the query is `WHERE id = … AND user_sub = …`. Changing an ID in a URL to read other people's data is called **BOLA/IDOR** (#1 in the OWASP API Security Top 10). 404, not 403, so the answer doesn't confirm the order exists. The `admin` group only allows adding products.
+- **409 vs 422:** the same Idempotency-Key with a different body → **409 Conflict** (clashes with what's already stored). An unknown product → **422** (the request itself is invalid).
+
 ---
 
 ## Misconceptions corrected (keep an eye on these)

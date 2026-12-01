@@ -1,0 +1,54 @@
+# Ships our services' log lines from Docker's log files to Loki (inside
+# otel-lgtm), with each line linked to its trace. The same job the OTel
+# Collector does on Kubernetes (PROJECT_GOAL 5.15), reading files on the node.
+receivers:
+  file_log:
+    include: [/var/lib/docker/containers/*/*-json.log]
+    start_at: end # new lines only; the collector starts before our services
+    operators:
+      - type: container # understands Docker's {"log": ..., "time": ...} wrapper
+        format: docker
+        add_metadata_from_filepath: false
+      - type: json_parser # our services log one JSON object per line
+        parse_to: attributes
+        on_error: drop_quiet # not JSON (Postgres, Caddy text...): not ours
+      - type: severity_parser
+        parse_from: attributes.level
+        if: attributes.level != nil
+      - type: trace_parser # trace_id/span_id -> the record's trace context
+        trace_id:
+          parse_from: attributes.trace_id
+        span_id:
+          parse_from: attributes.span_id
+        if: attributes.trace_id != nil
+      - type: move # the message becomes the log line itself
+        from: attributes.msg
+        to: body
+        if: attributes.msg != nil
+
+processors:
+  filter/ours: # keep only lines from our three services
+    logs:
+      log_record:
+        - 'attributes["service"] == nil'
+        - 'not IsMatch(attributes["service"], "^(payments|products|orders)$")'
+  groupbyattrs: # "service" becomes the resource's service, Loki's label
+    keys: [service]
+  transform/service-name:
+    log_statements:
+      - context: resource
+        statements:
+          - set(attributes["service.name"], attributes["service"])
+          - delete_key(attributes, "service")
+  batch: {}
+
+exporters:
+  otlp_http:
+    endpoint: http://otel-lgtm:4318
+
+service:
+  pipelines:
+    logs:
+      receivers: [file_log]
+      processors: [filter/ours, groupbyattrs, transform/service-name, batch]
+      exporters: [otlp_http]

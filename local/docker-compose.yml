@@ -1,0 +1,205 @@
+# The whole shop on your laptop.
+#   scripts/local-secrets.sh                 once: creates local/secrets/
+#   docker compose -f local/docker-compose.yml up -d --build
+#   http://localhost:8080   the shop        (log in as oggy-customer or oggy-admin)
+#   http://localhost:3000   Grafana          (logs, traces, metrics)
+#   docker compose -f local/docker-compose.yml down -v   remove everything, data included
+
+name: shop
+
+# Settings shared by several services (YAML anchors: &name defines, *name reuses).
+x-otel: &otel
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4318
+x-jwt: &jwt
+  JWT_ISSUER: http://localhost:8080/auth # as the BROWSER sees it (through the edge)
+  JWT_JWKS_URL: http://idp:8080/auth/jwks # where the CONTAINERS fetch the keys
+  JWT_CLIENT_IDS: frontend-client,partner-client
+x-postgres-image: &postgres-image postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+x-flyway-image: &flyway-image flyway/flyway:13.13.0-alpine@sha256:ebea270d71794bf0fd2bd4d0282dd12be324d0efc0a55a81c0f654180591c124
+
+services:
+  # ---------------------------------------------------------------- data
+  postgres:
+    image: *postgres-image
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      # Over TCP: during first-start setup Postgres listens on its socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  db-bootstrap:
+    image: *postgres-image
+    depends_on:
+      postgres: { condition: service_healthy }
+    secrets: [postgres_password, products_owner_password, products_app_password, orders_owner_password, orders_app_password]
+    volumes:
+      - ../db/bootstrap:/bootstrap:ro
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        export PGPASSWORD="$$(cat /run/secrets/postgres_password)"
+        export PRODUCTS_OWNER_PASSWORD="$$(cat /run/secrets/products_owner_password)"
+        export PRODUCTS_APP_PASSWORD="$$(cat /run/secrets/products_app_password)"
+        export ORDERS_OWNER_PASSWORD="$$(cat /run/secrets/orders_owner_password)"
+        export ORDERS_APP_PASSWORD="$$(cat /run/secrets/orders_app_password)"
+        exec psql -h postgres -U postgres -d postgres -X -q -v ON_ERROR_STOP=1 -v auth_mode=password -f /bootstrap/bootstrap.sql
+    restart: "no"
+
+  flyway-products:
+    image: *flyway-image
+    depends_on:
+      db-bootstrap: { condition: service_completed_successfully }
+    secrets: [products_owner_password]
+    volumes:
+      - ../services/products/migrations:/flyway/migrations:ro
+    environment:
+      FLYWAY_URL: jdbc:postgresql://postgres:5432/products
+      FLYWAY_USER: products_owner
+      FLYWAY_LOCATIONS: filesystem:/flyway/migrations
+      REDGATE_DISABLE_TELEMETRY: "true"
+    entrypoint: ["sh", "-c", "export FLYWAY_PASSWORD=\"$$(cat /run/secrets/products_owner_password)\" && exec flyway migrate"]
+    restart: "no"
+
+  flyway-orders:
+    image: *flyway-image
+    depends_on:
+      db-bootstrap: { condition: service_completed_successfully }
+    secrets: [orders_owner_password]
+    volumes:
+      - ../services/orders/migrations:/flyway/migrations:ro
+    environment:
+      FLYWAY_URL: jdbc:postgresql://postgres:5432/orders
+      FLYWAY_USER: orders_owner
+      FLYWAY_LOCATIONS: filesystem:/flyway/migrations
+      REDGATE_DISABLE_TELEMETRY: "true"
+    entrypoint: ["sh", "-c", "export FLYWAY_PASSWORD=\"$$(cat /run/secrets/orders_owner_password)\" && exec flyway migrate"]
+    restart: "no"
+
+  redis:
+    image: redis:8.12.0-trixie@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
+    secrets: [redis_password]
+    entrypoint: ["bash", "-c"]
+    command:
+      # The password goes in as config on stdin, not as an argument (arguments
+      # show up in `ps`). docker-entrypoint.sh switches to the redis user.
+      - |
+        exec docker-entrypoint.sh redis-server - <<EOF
+        requirepass $$(cat /run/secrets/redis_password)
+        save ""
+        appendonly no
+        EOF
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli ping | grep -q PONG"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # ------------------------------------------------------------- services
+  payments:
+    build: ../services/payments
+    image: shop/payments:local
+    environment:
+      <<: *otel
+      PAYMENTS_LATENCY_MS: ${PAYMENTS_LATENCY_MS:-0}
+      PAYMENTS_FAILURE_RATE: ${PAYMENTS_FAILURE_RATE:-0}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      log-collector: { condition: service_started }
+
+  products:
+    build: ../services/products
+    image: shop/products:local
+    environment:
+      <<: [*otel, *jwt]
+      DB_HOST: postgres
+      DB_PASSWORD_FILE: /run/secrets/products_app_password
+      REDIS_HOST: redis
+      REDIS_PASSWORD_FILE: /run/secrets/redis_password
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    secrets: [products_app_password, redis_password]
+    depends_on:
+      flyway-products: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      log-collector: { condition: service_started }
+
+  orders:
+    build: ../services/orders
+    image: shop/orders:local
+    environment:
+      <<: [*otel, *jwt]
+      DB_HOST: postgres
+      DB_PASSWORD_FILE: /run/secrets/orders_app_password
+      PRODUCTS_URL: http://products:8080
+      PAYMENTS_URL: http://payments:8080
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    secrets: [orders_app_password]
+    depends_on:
+      flyway-orders: { condition: service_completed_successfully }
+      products: { condition: service_healthy }
+      payments: { condition: service_healthy }
+      log-collector: { condition: service_started }
+
+  frontend:
+    build: ../frontend
+    image: shop/frontend:local
+    read_only: true
+    volumes:
+      - ../frontend/config/local.json:/srv/config.json:ro
+
+  # ------------------------------------------- login, front door, telemetry
+  idp:
+    # Stands in for Cognito locally: OIDC login page, tokens shaped like Cognito's.
+    image: ghcr.io/navikt/mock-oauth2-server:7.0.2@sha256:95966a61e512c003daa3c884623665c2bbf04f46f85ce97d7ee659384d804202
+    environment:
+      JSON_CONFIG_PATH: /config/idp.json
+    volumes:
+      - ./idp.json:/config/idp.json:ro
+
+  edge:
+    # Stands in for CloudFront + API Gateway: the ONE port the browser uses.
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    user: "65532:65532"
+    read_only: true
+    ports:
+      - "127.0.0.1:8080:8080" # your laptop only, not your network
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      frontend: { condition: service_started }
+      idp: { condition: service_started }
+      products: { condition: service_healthy }
+      orders: { condition: service_healthy }
+
+  otel-lgtm:
+    # Grafana + Loki (logs) + Tempo (traces) + Prometheus (metrics), all in one.
+    image: grafana/otel-lgtm:0.41.2@sha256:79dbbe04d810bfe93fd0310610a1643ba4ed420e7432143a810e71e9cba2541e
+    ports:
+      - "127.0.0.1:3000:3000" # Grafana, your laptop only
+
+  log-collector:
+    # Reads every container's log file (as the collector will on Kubernetes)
+    # and sends our services' lines to Loki, linked to their traces.
+    image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
+    user: "0" # Docker's log files are readable by root only (local stack only)
+    volumes:
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - ./otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    depends_on:
+      otel-lgtm: { condition: service_started }
+
+secrets:
+  postgres_password: { file: ./secrets/postgres_password }
+  products_owner_password: { file: ./secrets/products_owner_password }
+  products_app_password: { file: ./secrets/products_app_password }
+  orders_owner_password: { file: ./secrets/orders_owner_password }
+  orders_app_password: { file: ./secrets/orders_app_password }
+  redis_password: { file: ./secrets/redis_password }
+
+volumes:
+  pgdata:
