@@ -7,12 +7,12 @@
 
 | Field | Value |
 |---|---|
-| **Current phase** | Phase 2 done (2026-12-01); checkpoint questions asked, waiting for Oggy's answers |
-| **Next task** | Oggy answers the Phase 2 checkpoint questions; then Phase 3: P3.1 kind cluster. From now on code changes go through a PR (the gates run there); docs-only commits may go straight to main |
+| **Current phase** | Phase 3, in progress (Phase 2 done 2026-12-01) |
+| **Next task** | Oggy: P3.1, write `local/kind-config.yaml` from Claude's verified reference, then `kind create cluster --config local/kind-config.yaml`; Claude reviews and commits. Code changes go through a PR; docs-only commits may go straight to main |
 | **AWS staging state** | **DOWN** (never created) |
 | **Persistent AWS stack (bootstrap)** | not created |
 | **Spend so far** | $0 |
-| **Last updated** | 2026-12-01 (Phase 2: pr.yml gates, CodeQL, Dependabot, demo PR: every planted problem caught) |
+| **Last updated** | 2026-12-01 (Phase 2 done; P3.1 kind reference verified: NetworkPolicy enforced without Calico) |
 
 ## Values to fill in (non-secret; never put secrets here)
 
@@ -49,7 +49,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` skipped (with rea
 - [x] P1.8 docker-compose stack (done 2026-12-01: `local/` (docker-compose.yml, Caddyfile, idp.json, otel-collector.yaml, .env.example) written by Claude at Oggy's request, identical to the reference verified 2026-11-30; plus `scripts/local-secrets.sh`. Pre-checks: `compose config`, `caddy validate`, the collector's `validate`, JSON. On Oggy's machine: 13 containers (3 setup jobs exit 0, 6 healthy); Oggy's browser: PKCE login as oggy-customer → monitor ordered and paid, then oggy-admin (the customer's order → 404, by design). Flow checks through the edge: 35/35 (CSP, deep links, 404 shape, X-Cache, PKCE incl. wrong verifier refused, 401/403/201 on admin POST, idempotent replay, 409 key reuse, 422 unknown product, own-orders only, partner feed, one request ID in all three logs). Slow-payments demo: 504 after 3.1 s → Loki `| request_id = "…"` 6 lines from 3 services, one trace_id → Tempo 12 spans, payments 3001 ms. Re-running the setup jobs on existing data: exit 0)
 - [x] P1.9 Dockerfiles hardened (payments done 2026-11-29, written by Oggy: hadolint clean, 20.7 MB, UID 65532, no shell, healthy in ~6 s, clean SIGTERM stop, Trivy 0 High/Critical; 28.6 MB after P1.5 tracing. **products done 2026-11-30**, written by Oggy: node:26.13.1-trixie-slim build stage, distroless nodejs26 runtime, `npm ci --omit=dev --ignore-scripts`, allowlist `.dockerignore`, healthy in ~7 s against real Postgres/Redis, exit 0, Trivy 0 fixable (2 unfixable base CVEs, see Known issues). **orders done 2026-11-30**, written by Oggy: debian:trixie-slim build stage with uv 0.13.10 installing standalone CPython 3.15.2 (pip/ensurepip/idlelib removed) + `uv sync --locked --no-dev`, distroless cc runtime, 346 MB, healthy in ~6 s over TLS verify-full, exit 0, Trivy 0 fixable. **frontend done 2026-11-30**, written by Claude at Oggy's request (Dockerfile + Caddyfile + .dockerignore): node build stage (`npm ci` with dev tools, type-check + Vite build), Caddy 2.11.9 binary on distroless static, 76 MB, CloudFront-equivalent cache/deep-link rules, works read-only with all capabilities dropped, exit 0; no HEALTHCHECK by design (nothing waits on it; Kubernetes probes /healthz))
 
-**Phase 2: CI security gates** (done 2026-12-01; checkpoint asked, answers pending)
+**Phase 2: CI security gates** (done 2026-12-01; checkpoint skipped by Oggy ("continue"), answer key given in chat: tools per scanning type, why fixable-only, why ignore entries expire, script injection)
 - [x] P2.1 pr.yml (done 2026-12-01, written by Claude at Oggy's request, merged via PR #2: tests for all four services; gitleaks (full history, redacted); semgrep p/default; trivy fs (vuln + secret + misconfig); checkov; per image hadolint + build (no push) + trivy image; squawk on changed migrations; redocly on both API contracts; actionlint + zizmor. Gate: fixable High/Critical (`--ignore-unfixed`) + `.trivyignore.yaml` (reason + expiry, the frontend's Caddy x/net CVE until 2027-01-31). SARIF to the Security tab, accepted findings filtered out. 24/24 green on PR #2, 0 open alerts. The scanners' first run led to fixes, see the decision log. **Not included:** dependency review (needs the dependency graph, off: see Known issues); tflint + `terraform validate` move to P4.8, when `infra/` exists; per-service path filters dropped)
 - [x] P2.2 CodeQL (done 2026-12-01: `codeql.yml`, security-extended queries for JavaScript/TypeScript, Python, Go (autobuild with Go 1.27.4) and the workflows; on PRs, on main, weekly. 0 alerts)
 - [-] P2.3 Scorecard (skipped 2026-11-29: it grades the repo settings we're leaving at defaults)
@@ -59,7 +59,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` skipped (with rea
 - [x] P2.7 demo PR (D6) (done 2026-12-01, PR #3, closed unmerged: fake key → gitleaks (+ semgrep); lodash 4.17.20 → trivy fs (CVE-2021-23337 + CVE-2026-4800) + trivy image; unprotected S3 bucket → checkov (7) + trivy misconfig (5 High); `CREATE INDEX` without `CONCURRENTLY` → squawk. The laptop hook blocked the key first; `--no-verify` on purpose. Side finding: both migration-history tests expected an exact list, fixed)
 
 **Phase 3: Kubernetes locally**
-- [ ] P3.1 kind cluster
+- [~] P3.1 kind cluster (2026-12-01: reference verified in a throwaway cluster: kind 0.33.0, `kindest/node:v1.37.0` pinned by digest, 1 control plane + 2 workers Ready in ~60 s, API on 127.0.0.1. NetworkPolicy enforced by kind's own kindnetd (kube-network-policies, since kind 0.24): with default-deny + allow-from-orders, orders reached payments across nodes and products was blocked even on the same node. **No Calico needed.** Compose stack stopped to free memory (data volume kept). Waiting for Oggy's `local/kind-config.yaml`)
 - [ ] P3.2 GitOps repo structure + root app
 - [ ] P3.3 shared Helm chart
 - [ ] P3.4 app values + local overrides
