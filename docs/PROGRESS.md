@@ -8,11 +8,11 @@
 | Field | Value |
 |---|---|
 | **Current phase** | Phase 3, in progress (Phase 2 done 2026-12-01) |
-| **Next task** | Oggy: P3.1, write `local/kind-config.yaml` from Claude's verified reference, then `kind create cluster --config local/kind-config.yaml`; Claude reviews and commits. Code changes go through a PR; docs-only commits may go straight to main |
+| **Next task** | P3.2: GitOps repo structure + `bootstrap/root-app.yaml` (app-of-apps) + sync waves, in `devsecops-shop-gitops`. Reference from Claude first. Code changes go through a PR; docs-only commits may go straight to main |
 | **AWS staging state** | **DOWN** (never created) |
 | **Persistent AWS stack (bootstrap)** | not created |
 | **Spend so far** | $0 |
-| **Last updated** | 2026-12-01 (Phase 2 done; P3.1 kind reference verified: NetworkPolicy enforced without Calico) |
+| **Last updated** | 2026-12-01 (P3.1 done: kind cluster `shop` running on Oggy's laptop) |
 
 ## Values to fill in (non-secret; never put secrets here)
 
@@ -59,7 +59,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` skipped (with rea
 - [x] P2.7 demo PR (D6) (done 2026-12-01, PR #3, closed unmerged: fake key → gitleaks (+ semgrep); lodash 4.17.20 → trivy fs (CVE-2021-23337 + CVE-2026-4800) + trivy image; unprotected S3 bucket → checkov (7) + trivy misconfig (5 High); `CREATE INDEX` without `CONCURRENTLY` → squawk. The laptop hook blocked the key first; `--no-verify` on purpose. Side finding: both migration-history tests expected an exact list, fixed)
 
 **Phase 3: Kubernetes locally**
-- [~] P3.1 kind cluster (2026-12-01: reference verified in a throwaway cluster: kind 0.33.0, `kindest/node:v1.37.0` pinned by digest, 1 control plane + 2 workers Ready in ~60 s, API on 127.0.0.1. NetworkPolicy enforced by kind's own kindnetd (kube-network-policies, since kind 0.24): with default-deny + allow-from-orders, orders reached payments across nodes and products was blocked even on the same node. **No Calico needed.** Compose stack stopped to free memory (data volume kept). Waiting for Oggy's `local/kind-config.yaml`)
+- [x] P3.1 kind cluster (done 2026-12-01: `local/kind-config.yaml` written by Claude at Oggy's request, identical to the reference verified in a throwaway cluster. kind 0.33.0, `kindest/node:v1.37.0` pinned by digest, 1 control plane + 2 workers, API on 127.0.0.1. Cluster `shop` created on Oggy's laptop (context `kind-shop`), 3 nodes Ready. NetworkPolicy enforced by kind's own kindnetd (kube-network-policies): with default-deny + allow-from-orders, orders reached payments across nodes and products was blocked even on the same node, on both clusters. **No Calico needed.** Compose stack stopped to free memory (data volume kept))
 - [ ] P3.2 GitOps repo structure + root app
 - [ ] P3.3 shared Helm chart
 - [ ] P3.4 app values + local overrides

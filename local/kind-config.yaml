@@ -1,0 +1,24 @@
+# The local Kubernetes cluster for Phase 3: kind runs each Kubernetes "node" as a
+# Docker container on this laptop.
+#   kind create cluster --config local/kind-config.yaml     (about 1 minute)
+#   kubectl get nodes                                       (3 nodes, Ready)
+#   kind delete cluster --name shop                         (removes everything)
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: shop # kubectl context: kind-shop
+
+networking:
+  # The Kubernetes API is reachable from this laptop only (also kind's default on Linux).
+  apiServerAddress: 127.0.0.1
+  # kind's own network plugin (kindnetd) enforces NetworkPolicies since kind 0.24
+  # (via kube-network-policies), so no Calico is needed. Checked in P3.1.
+
+# Same Kubernetes version as EKS will run (1.37), image pinned by digest
+# (from the kind v0.33.0 release notes).
+nodes:
+  - role: control-plane # runs the API server, scheduler, etcd: no app pods here
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+  - role: worker # app pods run on the two workers, so we can see them spread across nodes
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
