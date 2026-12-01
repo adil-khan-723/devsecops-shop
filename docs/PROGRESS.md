@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Current phase** | Phase 3, in progress (Phase 2 done 2026-12-01) |
-| **Next task** | P3.2: GitOps repo structure + `bootstrap/root-app.yaml` (app-of-apps) + sync waves, in `devsecops-shop-gitops`. Reference from Claude first. Code changes go through a PR; docs-only commits may go straight to main |
+| **Next task** | Phase 3 in Oggy's order (decision log 2026-12-01): first plain Kubernetes manifests for payments (Deployment + Service, applied with kubectl on kind), then the shared Helm chart (P3.3) + values (P3.4), PSA + NetworkPolicies (P3.5), then Argo CD (P3.9) + root app/AppProjects (P3.2). Code changes go through a PR; docs-only commits may go straight to main |
 | **AWS staging state** | **DOWN** (never created) |
 | **Persistent AWS stack (bootstrap)** | not created |
 | **Spend so far** | $0 |
@@ -146,6 +146,7 @@ _Initial decisions are in PROJECT_GOAL.md §13. Add new or changed decisions her
 | 2026-12-01 | **API contract secure by default:** global `security: userToken`, the two public catalog routes opt out with `security: []`; `maxItems` on every response array; products list capped at 100 rows (`LIMIT $n`), also the partner feed | checkov/redocly findings. A forgotten `security:` on a new route now means protected, not public (API Gateway is built from this file in P6.3). Unbounded list = OWASP API4 |
 | 2026-12-01 | **Dropped from P2.1:** per-service path filters (all jobs run on every PR, about 3 minutes in parallel, free on public repos; no extra action or diff script); dependency review (needs the dependency graph). tflint + `terraform validate` moved to P4.8 | Simpler workflow with fewer moving parts; trivy fs already gates vulnerable dependencies |
 | 2026-12-01 | **Working practice:** code changes now go through a PR so the gates run; docs-only commits may still go straight to main | Without rulesets (P0.3/P2.6 skipped) nothing forces this, so it's a habit, not a control |
+| 2026-12-01 | **Phase 3 order changed (Oggy's suggestion):** plain manifests for payments first (kubectl on kind) → shared chart P3.3 + values P3.4 → PSA/NetworkPolicies P3.5 → Argo CD install P3.9 + root app/AppProjects P3.2 → P3.6–P3.8, P3.10. The end state is unchanged: everything deployed by Argo CD only; the hand-applied manifests are removed before Argo CD takes over | Argo CD isn't installed until P3.9, so a root app can't be tested earlier, and it would have nothing to deploy. kubectl apply gives a seconds-long feedback loop while learning Deployments/probes/securityContext; one new tool at a time (Kubernetes, then Helm, then Argo CD) |
 
 ## Known issues / open questions
 - **Resolved 2026-12-01: Trivy gate policy** → `--ignore-unfixed` + `.trivyignore.yaml` (decision log). Still true: products/orders images carry 2 unfixable libssl Highs (`fix_deferred`, unreachable), and the frontend image's Caddy has go-jose CVE-2026-116587 (no fix) plus x/net CVE-2026-78661 (accepted until 2027-01-31: upgrade Caddy when a release ships x/net ≥ 0.62.0).
