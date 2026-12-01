@@ -1,0 +1,343 @@
+# pr.yml: the checks every pull request to main runs (P2.1).
+#
+#   tests      payments, products, orders, frontend (real Postgres/Redis in Docker)
+#   secrets    gitleaks over the whole git history
+#   SAST       semgrep: risky patterns in OUR code
+#   SCA        trivy fs: known-vulnerable dependencies (lockfiles), secrets, misconfig
+#              dependency review: vulnerable dependencies this PR ADDS
+#   IaC        checkov: Dockerfiles, OpenAPI, Terraform/Kubernetes once they exist
+#   images     hadolint + docker build (no push) + trivy image, per service
+#   other      squawk (changed migrations), redocly (API contracts), actionlint + zizmor (workflows)
+#
+# The gate for vulnerabilities is "fixable High/Critical": --ignore-unfixed, plus
+# .trivyignore.yaml for accepted risks (each with a reason and an expiry date).
+# Scanners that speak SARIF also upload their findings to the repo's Security tab.
+
+name: pr
+
+on:
+  pull_request:
+    branches: [main]
+
+# The token GitHub gives this workflow can do nothing by default;
+# each job asks for exactly what it needs.
+permissions: {}
+
+# A new push to the same PR cancels the run that is still going.
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # ------------------------------------------------------------------ tests
+  payments:
+    name: payments (Go) tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # read the code, nothing else
+    defaults:
+      run:
+        working-directory: services/payments
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # don't leave the token in .git/config
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: services/payments/go.mod # Go 1.27.4, same as the Dockerfile
+          cache-dependency-path: services/payments/go.sum
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  products:
+    name: products (Node) tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: services/products
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1 # same as the Dockerfile
+          cache: npm
+          cache-dependency-path: services/products/package-lock.json
+      - run: npm ci
+      - run: npm run test:integration # all tests, against a real Postgres + Redis in Docker
+
+  orders:
+    name: orders (Python) tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: 0.13.10 # same as scripts/install-tools.sh and the Dockerfile
+          checksum: bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c
+          working-directory: services/orders
+      # All tests, against a real Postgres in Docker. --locked: fail if uv.lock is out of date.
+      - run: scripts/with-test-deps.sh orders bash -c 'cd services/orders && uv run --locked pytest'
+
+  frontend:
+    name: frontend tests + build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build # type-check + production build
+
+  # ---------------------------------------------------------------- secrets
+  secrets:
+    name: secrets (gitleaks, full history)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      security-events: write # upload findings to the Security tab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # every commit: a secret deleted later is still in the history
+      # --redact: never print a found secret into the (public) log.
+      - name: gitleaks
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$RUNNER_TEMP:/out" -w /repo
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git --no-banner --redact --report-format sarif --report-path /out/gitleaks.sarif .
+      # PRs from forks get a read-only token (good), so they can't upload: skip there.
+      - name: upload to the Security tab
+        if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/gitleaks.sarif
+          category: gitleaks
+
+  # ------------------------------------------------------------------- SAST
+  sast:
+    name: SAST (semgrep)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write # upload findings to the Security tab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # p/default: Semgrep's curated rules for our languages. --error: findings fail the job.
+      # Accepted findings are marked in the code: `# nosemgrep: <rule-id>` + the reason.
+      - name: semgrep
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src:ro" -v "$RUNNER_TEMP:/out" -w /src
+          semgrep/semgrep:1.187.0@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062
+          semgrep scan --config p/default --metrics=off --disable-version-check --error --sarif-output=/out/semgrep.sarif
+      - name: upload to the Security tab
+        if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/semgrep.sarif
+          category: semgrep
+
+  # -------------------------------------------------------------------- SCA
+  dependencies:
+    name: SCA + secrets + misconfig (trivy fs)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write # upload findings to the Security tab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install trivy (pinned version + SHA-256, same as the laptop)
+        run: |
+          scripts/install-tools.sh trivy
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # Scan once into JSON, then turn that into SARIF (Security tab) and a table (the gate).
+      - name: trivy fs
+        run: >-
+          trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --ignore-unfixed
+          --ignorefile .trivyignore.yaml --format json --output "$RUNNER_TEMP/trivy-fs.json" .
+      - name: gate (fixable High/Critical fail the PR)
+        run: |
+          trivy convert --format sarif --output "$RUNNER_TEMP/trivy-fs.sarif" "$RUNNER_TEMP/trivy-fs.json"
+          trivy convert --format table --exit-code 1 "$RUNNER_TEMP/trivy-fs.json"
+      - name: upload to the Security tab
+        if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-fs.sarif
+          category: trivy-fs
+
+  dependency-review:
+    name: new dependencies (dependency review)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      # Compares the dependencies before and after this PR (GitHub's dependency graph)
+      # and fails if the PR ADDS one with a known High/Critical vulnerability.
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          show-patched-versions: true
+
+  # -------------------------------------------------------------------- IaC
+  iac:
+    name: IaC + config (checkov)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write # upload findings to the Security tab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Accepted findings are marked inline: `# checkov:skip=CKV_...:<reason>` (never a global skip).
+      - name: checkov
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src:ro" -v "$RUNNER_TEMP:/out" -w /src
+          bridgecrew/checkov:3.4.12@sha256:a1953c4c33200d97bc71f740048cae5a5afa8a38fdd8f8fb82842e1e3071e3fb
+          -d . --quiet --compact --skip-download -o cli -o sarif --output-file-path console,/out/checkov.sarif
+      - name: upload to the Security tab
+        if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/checkov.sarif
+          category: checkov
+
+  # ----------------------------------------------------------------- images
+  images:
+    name: image ${{ matrix.service }} (hadolint, build, trivy)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write # upload findings to the Security tab
+    strategy:
+      fail-fast: false # one bad image shouldn't hide the results of the others
+      matrix:
+        include:
+          - { service: payments, context: services/payments }
+          - { service: products, context: services/products }
+          - { service: orders, context: services/orders }
+          - { service: frontend, context: frontend }
+    env:
+      SERVICE: ${{ matrix.service }}
+      CONTEXT: ${{ matrix.context }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install hadolint + trivy (pinned versions + SHA-256)
+        run: |
+          scripts/install-tools.sh hadolint trivy
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: hadolint
+        run: hadolint "$CONTEXT/Dockerfile"
+      - name: docker build (not pushed; main.yml builds, signs and pushes after merge)
+        run: docker build --tag "shop/$SERVICE:pr" "$CONTEXT"
+      - name: trivy image
+        run: >-
+          trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed
+          --ignorefile .trivyignore.yaml --format json --output "$RUNNER_TEMP/trivy-image.json" "shop/$SERVICE:pr"
+      - name: gate (fixable High/Critical fail the PR)
+        run: |
+          trivy convert --format sarif --output "$RUNNER_TEMP/trivy-image.sarif" "$RUNNER_TEMP/trivy-image.json"
+          trivy convert --format table --exit-code 1 "$RUNNER_TEMP/trivy-image.json"
+      - name: upload to the Security tab
+        if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-image.sarif
+          category: trivy-image-${{ matrix.service }}
+
+  # ------------------------------------------------------------------ other
+  migrations:
+    name: migrations (squawk, changed files only)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # the PR's merge commit and its first parent (main)
+      - name: install squawk (pinned version + SHA-256)
+        run: |
+          scripts/install-tools.sh squawk
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # Only new or changed migrations: old ones already ran and can't be changed anyway.
+      - name: squawk
+        run: |
+          mapfile -t files < <(git diff --name-only --diff-filter=AM HEAD^1 HEAD -- 'services/*/migrations/V*.sql')
+          if (( ${#files[@]} == 0 )); then echo "No new or changed migrations in this PR."; exit 0; fi
+          printf 'Checking %s\n' "${files[@]}"
+          squawk --pg-version=18.0 "${files[@]}"
+
+  api:
+    name: API contracts (redocly lint)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Rules and the reasoned exceptions are in redocly.yaml.
+      - name: redocly lint
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e REDOCLY_TELEMETRY=off -e REDOCLY_SUPPRESS_UPDATE_NOTICE=true
+          -v "$PWD:/spec:ro" -w /spec
+          redocly/cli:2.86.0@sha256:ae873359ff4573f22927151cdefb64cb4fb44a5e4b3e2b18130f5382f3f5150d
+          lint --format github-actions
+
+  workflows:
+    name: workflow lint (actionlint + zizmor)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # actionlint: mistakes in the workflow itself (bad keys, typos in ${{ }}, shellcheck on run: scripts)
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+      # zizmor: security problems in workflows (script injection, broad permissions, unpinned actions...)
+      - name: zizmor
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only; lets zizmor check that each pinned SHA really belongs to its action
+        run: docker run --rm -e GH_TOKEN -v "$PWD:/repo:ro" -w /repo ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516 --format=github .github/workflows

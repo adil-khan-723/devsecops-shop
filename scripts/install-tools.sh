@@ -76,13 +76,18 @@ UV_SHA256="bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c"
 HADOLINT_VERSION="2.15.1"
 HADOLINT_SHA256="c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507"
 
+# squawk: linter for Postgres migrations (locks, unsafe changes), used by pr.yml
+# on changed migrations (added P2.1).
+SQUAWK_VERSION="2.74.0"
+SQUAWK_SHA256="62e2df12169cfdc77bb5f151261cdce419db9b72c49816d6fbcc421314bf1083"
+
 # pre-commit is a Python tool, installed from PyPI with pipx (its own isolated
 # virtualenv). The version is pinned, and PyPI never lets a published file be
 # replaced. Its dependencies are resolved at install time, which is acceptable
 # for a local developer tool.
 PRE_COMMIT_VERSION="4.7.0"
 
-ALL_TOOLS=(aws terraform kubectl helm kind argocd gh yq pre-commit trivy cosign go node uv hadolint)
+ALL_TOOLS=(aws terraform kubectl helm kind argocd gh yq pre-commit trivy cosign go node uv hadolint squawk)
 
 # Where things get installed. Overridable, e.g. to test in a throwaway folder.
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
@@ -313,6 +318,16 @@ install_hadolint() {
   install_bin "$f" hadolint
 }
 
+install_squawk() {
+  already squawk "$SQUAWK_VERSION" squawk --version && return 0
+  # squawk publishes no checksum file. The hash above is the SHA-256 GitHub
+  # recorded when the file was uploaded (the "digest" field in the releases API).
+  local f="$TMP/squawk"
+  download "https://github.com/sbdchd/squawk/releases/download/v${SQUAWK_VERSION}/squawk-linux-x64" "$f"
+  verify "$f" "$SQUAWK_SHA256"
+  install_bin "$f" squawk
+}
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -325,18 +340,21 @@ print_versions() {
     pre-commit "$PRE_COMMIT_VERSION" \
     trivy "$TRIVY_VERSION"       cosign "$COSIGN_VERSION" \
     go "$GO_VERSION"             node "$NODE_VERSION" \
-    uv "$UV_VERSION"             hadolint "$HADOLINT_VERSION"
+    uv "$UV_VERSION"             hadolint "$HADOLINT_VERSION" \
+    squawk "$SQUAWK_VERSION"
 }
 
 check_prerequisites() {
   log "Checking prerequisites"
   [[ "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" ]] \
     || die "this script supports Linux x86_64 only (found $(uname -s) $(uname -m))"
-  local c
-  for c in curl unzip tar sha256sum install pipx git docker; do
+  local c needed=(curl unzip tar sha256sum install git docker)
+  # pipx is only needed for pre-commit (CI installs single tools without it).
+  [[ " $* " == *" pre-commit "* ]] && needed+=(pipx)
+  for c in "${needed[@]}"; do
     command -v "$c" >/dev/null 2>&1 || die "missing prerequisite: $c"
   done
-  ok "curl, unzip, tar, sha256sum, pipx, git, docker present"
+  ok "${needed[*]} present"
   if docker info >/dev/null 2>&1; then
     ok "docker works without sudo"
   else
@@ -357,7 +375,7 @@ main() {
     [[ " ${ALL_TOOLS[*]} " == *" $t "* ]] || die "unknown tool '$t'. Choose from: ${ALL_TOOLS[*]}"
   done
 
-  check_prerequisites
+  check_prerequisites "${tools[@]}"
   mkdir -p "$BIN_DIR"
   TMP="$(mktemp -d)"
   trap 'rm -rf "$TMP"' EXIT

@@ -1,0 +1,6 @@
+# actionlint settings (read automatically from .github/actionlint.yaml).
+self-hosted-runner:
+  labels:
+    # GitHub-hosted, generally available since 2026, but newer than actionlint
+    # 1.7.12, which doesn't know it yet. Remove once actionlint does.
+    - ubuntu-26.04
