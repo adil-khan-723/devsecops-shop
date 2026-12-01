@@ -1,0 +1,62 @@
+# Dependabot version updates (P2.4): GitHub opens PRs that bump our pinned
+# dependencies. Each bump is an ordinary PR, so pr.yml tests and scans it before
+# anything is merged.
+#
+# cooldown: Dependabot only proposes versions at least 7 days old. Most malicious
+# releases are caught and pulled within days; the same rule as min-release-age
+# (.npmrc) and exclude-newer (orders' pyproject.toml).
+#
+# Not covered here, update by hand: the tool images pinned in pr.yml, and the tools
+# in scripts/install-tools.sh. Terraform (Phase 4) and the Lambda authorizer
+# (Phase 6) get their entries when their folders exist.
+
+version: 2
+
+updates:
+  - package-ecosystem: github-actions # the `uses:` lines in .github/workflows (SHA + version comment)
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: build, include: scope }
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: npm # products (service) and frontend
+    directories: [/services/products, /frontend]
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: build, include: scope }
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: uv # orders
+    directory: /services/orders
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: build, include: scope }
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: gomod # payments
+    directory: /services/payments
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: build, include: scope }
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker # FROM lines (tag + digest) in each Dockerfile
+    directories: [/services/payments, /services/products, /services/orders, /frontend]
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: build, include: scope }
+
+  - package-ecosystem: docker-compose # images in local/docker-compose.yml
+    directory: /local
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: build, include: scope }
