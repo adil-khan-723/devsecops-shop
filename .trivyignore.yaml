@@ -1,0 +1,22 @@
+# Trivy findings we accept for now. Every entry needs: the narrowest scope we
+# can give it (purl/paths), WHY it is acceptable, and an EXPIRY date. When the
+# date passes, Trivy reports the finding again and the PR check fails, so an
+# accepted risk can't be forgotten. Used by pr.yml (--ignorefile .trivyignore.yaml).
+#
+# Not listed here: High/Critical CVEs with no fix at all (e.g. Debian's libssl in
+# the distroless Node/Python bases). The gate runs with --ignore-unfixed, so those
+# are reported but don't block. See docs/PROGRESS.md "Known issues".
+
+vulnerabilities:
+  - id: CVE-2026-78661
+    purls:
+      - pkg:golang/golang.org/x/net
+    paths:
+      - usr/bin/caddy
+    statement: >-
+      Inside the Caddy 2.11.9 binary of the local-only frontend image (never pushed
+      to ECR; staging serves the frontend from S3 + CloudFront). The bug is in
+      x/net/html, which Caddy uses for HTML templates; our Caddyfile only serves
+      static files (no templates). Fixed in x/net 0.62.0, already on Caddy's main
+      branch but not in a release yet. Upgrade Caddy when one is out, then delete this.
+    expired_at: 2027-01-31

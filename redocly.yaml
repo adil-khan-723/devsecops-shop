@@ -1,0 +1,17 @@
+# Redocly CLI settings for `redocly lint` (run in .github/workflows/pr.yml):
+# the recommended rules, plus the exceptions below, each with its reason.
+extends:
+  - recommended
+
+apis:
+  public:
+    root: api/openapi.yaml
+  internal:
+    root: api/internal.yaml
+    rules:
+      # /healthz, /readyz and /metrics only ever answer 200 or 503: there is no 4XX to document.
+      operation-4xx-response: off
+
+rules:
+  # The repo has no LICENSE yet (chosen in P8.1). Add it to `info` then and remove this line.
+  info-license: off
