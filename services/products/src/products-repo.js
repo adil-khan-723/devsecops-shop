@@ -13,16 +13,22 @@ const COLUMNS = 'id, name, description, price_cents, currency';
 // name is the same everywhere and still case-insensitive. id breaks ties.
 const ORDER = 'ORDER BY lower(name) COLLATE "C", id';
 
+// The most products one response returns (the contract's maxItems). The
+// catalog is small, but without a cap one request reads the whole table, however
+// big it gets (OWASP API4: unrestricted resource consumption). Pagination would
+// be the next step if the catalog ever grows past this.
+export const MAX_PRODUCTS = 100;
+
 export function productsRepo(pool) {
   return {
-    /** All products, or those whose name contains `q` (case-insensitive), sorted by name. */
+    /** Products sorted by name (at most MAX_PRODUCTS), optionally only those whose name contains `q` (case-insensitive). */
     async list({ q } = {}) {
       const { rows } = q
         ? await pool.query(
-            `SELECT ${COLUMNS} FROM products WHERE name ILIKE $1 ESCAPE '\\' ${ORDER}`,
-            [`%${escapeLike(q)}%`],
+            `SELECT ${COLUMNS} FROM products WHERE name ILIKE $1 ESCAPE '\\' ${ORDER} LIMIT $2`,
+            [`%${escapeLike(q)}%`, MAX_PRODUCTS],
           )
-        : await pool.query(`SELECT ${COLUMNS} FROM products ${ORDER}`);
+        : await pool.query(`SELECT ${COLUMNS} FROM products ${ORDER} LIMIT $1`, [MAX_PRODUCTS]);
       return rows.map(toProduct);
     },
 

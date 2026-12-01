@@ -2,6 +2,10 @@ openapi: 3.1.0
 # The INTERNAL contract: routes that exist only inside the cluster.
 # API Gateway never routes to these, and NetworkPolicy limits who can reach them
 # (payments accepts traffic from orders only).
+# No tokens between services by design: the network (NetworkPolicy, and the
+# compose network locally) decides who may call these routes.
+# checkov:skip=CKV_OPENAPI_4:internal-only API; NetworkPolicy, not tokens, controls access
+# checkov:skip=CKV_OPENAPI_5:internal-only API; NetworkPolicy, not tokens, controls access
 info:
   title: DevSecOps Shop internal API
   version: 1.0.0
@@ -13,6 +17,9 @@ info:
 servers:
   - url: http://payments:8080
     description: payments inside the cluster / compose network (the health routes exist on every service)
+
+# Explicitly no tokens on these routes (see the top of the file).
+security: []
 
 paths:
   /internal/charge:
