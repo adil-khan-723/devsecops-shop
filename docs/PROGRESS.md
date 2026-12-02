@@ -8,11 +8,11 @@
 | Field | Value |
 |---|---|
 | **Current phase** | Phase 3, in progress (Phase 2 done 2026-12-01) |
-| **Next task** | Phase 3 in Oggy's order (decision log 2026-12-01): first plain Kubernetes manifests for payments (Deployment + Service, applied with kubectl on kind), then the shared Helm chart (P3.3) + values (P3.4), PSA + NetworkPolicies (P3.5), then Argo CD (P3.9) + root app/AppProjects (P3.2). Code changes go through a PR; docs-only commits may go straight to main |
+| **Next task** | P3.3: turn Oggy's payments manifests into the shared Helm chart `charts/service` (+ `apps/payments/values.yaml`), test with `helm template` / `helm install` on kind; then products/orders/postgres/redis values (P3.4). Then P3.5, Argo CD (P3.9) + root app (P3.2). Code changes go through a PR; docs-only commits may go straight to main |
 | **AWS staging state** | **DOWN** (never created) |
 | **Persistent AWS stack (bootstrap)** | not created |
 | **Spend so far** | $0 |
-| **Last updated** | 2026-12-01 (P3.1 done: kind cluster `shop` running on Oggy's laptop) |
+| **Last updated** | 2026-12-02 (Phase 3 step 1 done: Oggy's hand-written payments Deployment + Service running on kind) |
 
 ## Values to fill in (non-secret; never put secrets here)
 
@@ -60,6 +60,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` skipped (with rea
 
 **Phase 3: Kubernetes locally**
 - [x] P3.1 kind cluster (done 2026-12-01: `local/kind-config.yaml` written by Claude at Oggy's request, identical to the reference verified in a throwaway cluster. kind 0.33.0, `kindest/node:v1.37.0` pinned by digest, 1 control plane + 2 workers, API on 127.0.0.1. Cluster `shop` created on Oggy's laptop (context `kind-shop`), 3 nodes Ready. NetworkPolicy enforced by kind's own kindnetd (kube-network-policies): with default-deny + allow-from-orders, orders reached payments across nodes and products was blocked even on the same node, on both clusters. **No Calico needed.** Compose stack stopped to free memory (data volume kept))
+- [x] Phase 3 step 1 (added 2026-12-01, Oggy's order): payments by hand (done 2026-12-02, written by Oggy, review caught `matchlabels`: `kubectl --dry-run=client` missed it, `--dry-run=server` didn't). `devsecops-shop-gitops/manifests/`: namespace `shop` (PSA `restricted`, v1.37) + payments Deployment (2 replicas spread over both workers, restricted securityContext, read-only root FS, probes on the named port, grace 45 s, no SA token) + Service. Verified: charge through `payments.shop:8080` approved, root pod rejected by PSA, graceful stop in 4 s, ~3 MB memory per pod. Survived a laptop reboot (kind nodes restarted, pods came back by themselves). Leftover tidy-ups in Oggy's file (trailing spaces lines 50/51/65, no final newline) left as-is: the file is replaced by the chart in P3.3. The GitOps repo has no pre-commit hooks yet: add with P3.10
 - [ ] P3.2 GitOps repo structure + root app
 - [ ] P3.3 shared Helm chart
 - [ ] P3.4 app values + local overrides
