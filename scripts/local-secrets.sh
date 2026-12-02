@@ -19,6 +19,8 @@
 #   scripts/local-secrets.sh --kind     also create/update the Secrets in kind (context
 #                                       kind-shop only). After a --force, restart the pods
 #                                       that use them: they read the password at startup.
+#                                       Postgres on kind also keeps its old admin password
+#                                       until its volume is deleted (PVC data-postgres-0).
 #
 # Permissions
 #   folder 0700: only you can list or open it on this machine.
@@ -73,6 +75,7 @@ echo "local secrets in local/secrets/: ${#NAMES[@]} files, $created new"
 KIND_CONTEXT=kind-shop
 KIND_SECRETS=(
   "redis:password:redis_password"
+  "postgres:password:postgres_password"
 )
 
 if [[ $kind == true ]]; then
