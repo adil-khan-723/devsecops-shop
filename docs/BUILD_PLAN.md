@@ -169,7 +169,7 @@ How we build the project described in [PROJECT_GOAL.md](PROJECT_GOAL.md). Each p
 | P4.1 | AWS account hardening (manual, one time): root MFA, root never used again, IAM Identity Center admin user + permission set, `aws configure sso --profile shop-admin`, region `ap-south-1`. If the account is on the AWS Free plan, check that EKS is allowed (upgrading keeps any credits) |
 | P4.2 | `infra/bootstrap`: state bucket (versioned, SSE-KMS with the AWS-managed key, block-public-access, TLS-only policy); GitHub OIDC provider; IAM roles `plan`, `apply`, `ecr-push` with exact `sub` conditions; ECR repos (products, orders, payments, flyway-migrations if custom) with scan-on-push, tag immutability and a lifecycle policy (keep 20); AWS Budget $15 with alerts. Start with local state, then migrate it into the bucket (`terraform init -migrate-state`) |
 | P4.3 | `modules/network`: VPC, public/private/database subnets in 2 AZs, IGW, single NAT, route tables, S3 gateway endpoint, flow logs (optional, short retention) |
-| P4.4 | `modules/eks`: cluster (standard-support version, access entries, KMS secrets encryption, public endpoint restricted to Oggy's IP + private endpoint, audit/authenticator logs to a Terraform-made log group with 7-day retention); spot managed node group; add-ons (vpc-cni with network policy enabled, coredns, kube-proxy, eks-pod-identity-agent); Pod Identity roles and associations (external-secrets, aws-load-balancer-controller, kyverno, orders, products, migrations, db-bootstrap) |
+| P4.4 | `modules/eks`: cluster (Kubernetes **1.36**, one minor below the newest standard-support version, as a variable so P7.6 can upgrade it; access entries, KMS secrets encryption, public endpoint restricted to Oggy's IP + private endpoint, audit/authenticator logs to a Terraform-made log group with 7-day retention); spot managed node group; add-ons (vpc-cni with network policy enabled, coredns, kube-proxy, eks-pod-identity-agent); Pod Identity roles and associations (external-secrets, aws-load-balancer-controller, kyverno, orders, products, migrations, db-bootstrap) |
 | P4.5 | `modules/data`: RDS PostgreSQL (§5.8 settings), parameter group (`rds.force_ssl=1`), security group allowing 5432 from the node/cluster security group only; Secrets Manager entries (redis, grafana, origin-verify) with KMS; IAM `rds-db:connect` policies per DB user |
 | P4.6 | `modules/alb`: internal ALB, security group, HTTP listener + path rules, target groups (ip, `/readyz`) |
 | P4.7 | `envs/staging`: wires the modules; backend config; `terraform.tfvars.example`; outputs for the handoff |
@@ -283,14 +283,16 @@ How we build the project described in [PROJECT_GOAL.md](PROJECT_GOAL.md). Each p
 | P7.3 | `dast.yml` (`workflow_dispatch`): ZAP baseline against the CloudFront URL + ZAP API scan with `api/openapi.yaml`; reports uploaded; fail on High |
 | P7.4 | `docs/runbooks/`: aws-session.md, incident-trace-a-request.md, rotate-origin-secret.md (3 steps), rollback.md, teardown-checklist.md |
 | P7.5 | Run demos **D1–D12** and record the results (screenshots or notes) in PROGRESS.md |
+| P7.6 | **Cluster upgrade 1.36 → 1.37 with the app live (D13).** Before: deprecated/removed API check (EKS upgrade insights + a scanner such as Pluto/kubent on the cluster and the rendered charts), add-on and platform chart compatibility (Argo CD, Kyverno, ALB controller, external-secrets, monitoring) with 1.37, PDBs present, 2 replicas everywhere. Start a request loop against the shop. Then via Terraform (PR → plan → apply, Oggy approves): control plane → managed node group (rolling: each node cordoned and drained, PDBs respected) → add-ons (`vpc-cni`, `coredns`, `kube-proxy`, `eks-pod-identity-agent`) to their 1.37 versions. After: 0 failed requests in the loop, Argo CD Synced/Healthy, Kyverno still enforcing. Record timings and results in PROGRESS.md |
 
 **Done when:** all demos pass, and the environment is destroyed with **zero leftovers** (D12).
 
-**Teach:** golden signals; trace context propagation; DAST vs SAST; how to run an incident from one request ID.
+**Teach:** golden signals; trace context propagation; DAST vs SAST; how to run an incident from one request ID; Kubernetes upgrades (version skew, deprecated APIs, control plane → nodes → add-ons, PDBs and drains, why there's no downgrade).
 
 **Gotchas**
 - ZAP's active scan can trigger WAF blocks. That's expected; review the results with that in mind.
 - Keep the ZAP scan scoped to our URL only.
+- Upgrade one minor version at a time; it can't be undone. A PDB with `minAvailable` equal to the replica count blocks node drains forever: check PDBs first.
 
 ---
 
@@ -313,6 +315,6 @@ How we build the project described in [PROJECT_GOAL.md](PROJECT_GOAL.md). Each p
 4. Set PROGRESS.md to staging **UP** (with the start time).
 5. **Before ending:** run the `infra.yml` **destroy** → `scripts/check-leftovers.sh` = zero → set PROGRESS.md to **DOWN**.
 
-**Session B (Phases 6–7, up to one day, ≈ $8–10):** the same start, plus the frontend deploy, `seed-users.sh`, `smoke-test.sh`, the ZAP run and the demos D1–D12. **Always end with destroy + leftover check.**
+**Session B (Phases 6–7, up to one day, ≈ $8–10):** the same start, plus the frontend deploy, `seed-users.sh`, `smoke-test.sh`, the ZAP run, the demos D1–D12, then the cluster upgrade (P7.6, D13). **Always end with destroy + leftover check.**
 
 **If something is stuck during destroy:** look for ENIs left by the VPC link or Lambda, and for security groups still referenced by them. Wait a few minutes and retry. **Never** delete Terraform-managed resources by hand without running `terraform state rm` and noting it in PROGRESS.md.

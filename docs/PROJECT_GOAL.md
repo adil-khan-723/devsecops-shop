@@ -59,6 +59,7 @@ The project is complete when Oggy can demonstrate all of these against the live 
 | D10 | Make payments slow → an order fails. Take the **request ID** shown in the UI and find the gateway log, the full trace (gateway → orders → payments) and every service's logs in Grafana | Per-request observability |
 | D11 | From a shell inside the orders pod: `DROP TABLE orders` → permission denied, and there are no long-lived credentials to find | Least privilege and blast radius |
 | D12 | `terraform destroy` → the leftover-check script reports **zero** billable resources | Cost discipline and clean ownership |
+| D13 | With the shop running on EKS **1.36** and a request loop hitting it, upgrade the cluster to **1.37** (control plane → nodes → add-ons, through Terraform) → the loop shows **no failed requests** and Argo CD stays Synced/Healthy | Cluster lifecycle: a zero-downtime Kubernetes upgrade |
 
 ---
 
@@ -278,7 +279,7 @@ Internal only (never routed by the gateway): `POST /internal/charge` (payments),
   - It enables GitOps, NetworkPolicy, admission control and Pod Identity, which are the main things to learn here.
   - Spot is about 70% cheaper. Two replicas per service survive a spot reclaim.
 - **Key settings:**
-  - Kubernetes version: latest in **standard** support. **Never extended support**, which costs 6× more.
+  - Kubernetes version: starts at **1.36**, one minor version below the newest, so the app is deployed first and the cluster is then **upgraded to 1.37 while it runs** (D13, Oggy's request 2026-12-02). Both are in **standard** support (1.36 until 2027-08-02, 1.37 until 2027-12-01). **Never extended support**, which costs 6× more. EKS upgrades one minor version at a time and can't go back.
   - Node group: spot, instance types `t3.large`, `t3a.large`, `m5.large`, `m5a.large`, `m6i.large` (diversity improves spot availability). Min 2, desired 3, max 4.
   - Add-ons: `vpc-cni` with **NetworkPolicy enforcement enabled** (otherwise policies are silently ignored), `coredns`, `kube-proxy`, `eks-pod-identity-agent`.
   - **No EBS CSI and no PVCs.** Observability data and Redis use ephemeral storage, so `destroy` leaves no orphaned volumes.
@@ -551,7 +552,7 @@ The services support `DB_AUTH_MODE=iam|password` and a configurable OIDC issuer,
 
 **Recommended AWS usage:**
 - **Session A:** Phases 4–5, about 3–4 hours, ≈ $2–3.
-- **Session B:** Phases 6–7, up to one day, ≈ $8–10.
+- **Session B:** Phases 6–7, up to one day, ≈ $8–10, including the 1.36 → 1.37 upgrade (about 1 hour, ≈ $0.50).
 - **Total ≈ $12–14.** Everything else (plans, scans, local work) costs $0.
 
 **Guardrails:**
@@ -635,3 +636,4 @@ Two repos, deliberately: **CI watches the app repo; Argo CD watches the GitOps r
 | 18 | 2026-11-29 | Same-origin API through CloudFront, no CORS headers | The browser sees one origin; CORS would only widen access | CORS allowing the CloudFront domain |
 | 19 | 2026-11-29 | No PVCs / EBS; ephemeral observability storage | No orphaned volumes or costs after destroy | EBS CSI with persistent volumes |
 | 20 | 2026-11-29 | Avoid Bitnami charts/images; use official images | Bitnami's free catalog changed in 2025 | Bitnami PostgreSQL/Redis charts |
+| 21 | 2026-12-02 | EKS starts one minor version behind (1.36) and is upgraded to 1.37 with the app live (D13) | Oggy wants to learn cluster upgrades, a routine platform job: deprecations, version skew, control plane → nodes → add-ons, PDBs and drains. kind already runs 1.37, so the app is tested on the target version first, as a real team would | Starting on the newest version (no upgrade to practise); 1.35 → 1.37 in two hops (kubectl 1.37 is out of the ±1 skew for 1.35, and twice the time and cost) |

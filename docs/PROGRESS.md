@@ -106,6 +106,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` skipped (with rea
 - [ ] P7.3 ZAP workflow
 - [ ] P7.4 runbooks
 - [ ] P7.5 demos D1–D12
+- [ ] P7.6 cluster upgrade 1.36 → 1.37 with the app live (D13; added 2026-12-02, Oggy's request)
 
 **Phase 8: Polish**
 - [ ] P8.1 README
@@ -113,7 +114,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` skipped (with rea
 - [ ] P8.3 final cleanup
 
 ## Demo results (D1–D12)
-_Fill in during P7.5: date, pass/fail, notes._
+_Fill in during P7.5 (D1–D12) and P7.6 (D13): date, pass/fail, notes._
 
 ## Decision log: changes during the build
 _Initial decisions are in PROJECT_GOAL.md §13. Add new or changed decisions here: date, what, why, approved by Oggy._
@@ -148,6 +149,7 @@ _Initial decisions are in PROJECT_GOAL.md §13. Add new or changed decisions her
 | 2026-12-01 | **Dropped from P2.1:** per-service path filters (all jobs run on every PR, about 3 minutes in parallel, free on public repos; no extra action or diff script); dependency review (needs the dependency graph). tflint + `terraform validate` moved to P4.8 | Simpler workflow with fewer moving parts; trivy fs already gates vulnerable dependencies |
 | 2026-12-01 | **Working practice:** code changes now go through a PR so the gates run; docs-only commits may still go straight to main | Without rulesets (P0.3/P2.6 skipped) nothing forces this, so it's a habit, not a control |
 | 2026-12-01 | **Phase 3 order changed (Oggy's suggestion):** plain manifests for payments first (kubectl on kind) → shared chart P3.3 + values P3.4 → PSA/NetworkPolicies P3.5 → Argo CD install P3.9 + root app/AppProjects P3.2 → P3.6–P3.8, P3.10. The end state is unchanged: everything deployed by Argo CD only; the hand-applied manifests are removed before Argo CD takes over | Argo CD isn't installed until P3.9, so a root app can't be tested earlier, and it would have nothing to deploy. kubectl apply gives a seconds-long feedback loop while learning Deployments/probes/securityContext; one new tool at a time (Kubernetes, then Helm, then Argo CD) |
+| 2026-12-02 | **Cluster upgrade added (Oggy's request; design change, PROJECT_GOAL decision 21):** EKS starts at **1.36** and is upgraded to **1.37** with the app live (new task P7.6, new demo D13). kind stays on 1.37, the target version, so the app is tested there first. Correction to the 2026-11-29 entry: EKS currently has **four** versions in standard support (1.34–1.37); 1.36 runs until 2027-08-02, 1.37 until 2027-12-01 (AWS EKS version calendar, checked 2026-12-02) | Oggy wants to learn upgrades. One hop keeps kubectl 1.37 within the ±1 version skew and adds only ~1 hour (≈ $0.50) to Session B. Never extended support |
 
 ## Known issues / open questions
 - **Resolved 2026-12-01: Trivy gate policy** → `--ignore-unfixed` + `.trivyignore.yaml` (decision log). Still true: products/orders images carry 2 unfixable libssl Highs (`fix_deferred`, unreachable), and the frontend image's Caddy has go-jose CVE-2026-116587 (no fix) plus x/net CVE-2026-78661 (accepted until 2027-01-31: upgrade Caddy when a release ships x/net ≥ 0.62.0).
