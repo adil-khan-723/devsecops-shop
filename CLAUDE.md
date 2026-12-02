@@ -37,7 +37,7 @@ A learning and portfolio project. A production-style e-commerce platform on AWS 
   - No long-lived AWS keys. No secrets in Git, image layers, logs, ConfigMaps or the frontend.
   - GitHub Actions are pinned by SHA, with minimal `permissions:`.
   - Images come only from our ECR, signed, tagged `sha-xxxxxxx`.
-- **Privacy:** the repos are public. Never commit Oggy's AWS account ID, IP, email or any personal details. Use GitHub variables/secrets or git-ignored `terraform.tfvars`.
+- **Privacy:** the repos are public. Never commit Oggy's IP, email or any personal details. Use GitHub variables/secrets or git-ignored `terraform.tfvars`. **Exception (Oggy's OK, 2026-12-02, decision 23):** the AWS account ID may appear in the **GitOps repo only**, because it is part of every ECR image name and ARN there. It stays out of the app repo.
 - **Git (delegated to Claude by Oggy, 2026-11-29):** commit at the end of each task (conventional-commit message), push to `main`, and tell Oggy in one line what was committed. Scan for secrets and personal details before every push. Still confirm before force-pushes, history rewrites or deleting repos.
 - **Confirm before destructive or costly actions** (`terraform apply`/`destroy` on AWS, deleting repos or resources, force-push), even though destroy is routine here.
 - **Versions:** use the current stable/LTS at build time, and verify anything time-sensitive (AWS features, chart names, tool status) against docs instead of memory. Record the chosen versions in the PROGRESS.md decision log.

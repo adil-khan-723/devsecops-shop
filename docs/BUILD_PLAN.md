@@ -18,7 +18,7 @@ How we build the project described in [PROJECT_GOAL.md](PROJECT_GOAL.md). Each p
 | Image tags | `sha-<7-char git sha>`; never `latest`. Kyverno pins tags to digests at admission |
 | Versions | Use the **current stable/LTS at build time** (Node LTS, Python 3.x, Go, Terraform, providers, K8s standard support, charts). Record what was chosen in the PROGRESS.md decision log. Pin GitHub Actions by **commit SHA**, with a version comment |
 | Git | Trunk-based: feature branch → PR → `main`. Conventional commits (`feat:`, `fix:`, `ci:`, `infra:`, `docs:`). Claude commits or pushes only when Oggy asks |
-| Placeholders | `<OWNER>` = Oggy's GitHub username (record it in PROGRESS.md). AWS account ID, Oggy's IP and email live only in GitHub variables or a git-ignored `terraform.tfvars` |
+| Placeholders | `<OWNER>` = Oggy's GitHub username (record it in PROGRESS.md). Oggy's IP and email live only in GitHub variables or a git-ignored `terraform.tfvars`. The AWS account ID too, except in the GitOps repo, where it is part of image names and ARNs (decision 23) |
 | Ports | products `8081`, orders `8082`, payments `8083`; services listen on 8080 inside containers. Local edge `8080`, Grafana `3000` |
 | Logging | JSON to stdout: `ts, level, service, msg, request_id, trace_id, span_id, user_id` |
 
