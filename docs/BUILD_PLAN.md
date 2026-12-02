@@ -118,7 +118,7 @@ How we build the project described in [PROJECT_GOAL.md](PROJECT_GOAL.md). Each p
 
 ---
 
-## Phase 3: Kubernetes locally (kind + Helm + Argo CD + GitOps, $0)
+## Phase 3: Kubernetes locally (kind + Argo CD + GitOps, $0)
 
 **Goal:** the same app runs on a local cluster, deployed **only** by Argo CD from the GitOps repo, with the platform's security and observability.
 
@@ -126,14 +126,14 @@ How we build the project described in [PROJECT_GOAL.md](PROJECT_GOAL.md). Each p
 |---|---|
 | P3.1 | `local/kind-config.yaml` (1 control-plane + 2 workers). Confirm NetworkPolicy enforcement works on kind; if not, install Calico |
 | P3.2 | GitOps repo structure (PROJECT_GOAL §12) + `bootstrap/root-app.yaml` (app-of-apps) + sync waves |
-| P3.3 | Shared chart `charts/service`: Deployment (restricted securityContext, read-only root filesystem, probes, resources, topology spread), Service, ServiceAccount, PDB, NetworkPolicy, ExternalSecret (toggle), TargetGroupBinding (toggle), migration Job PreSync hook (toggle), ServiceMonitor |
-| P3.4 | `apps/*/values.yaml` + `envs/local/*` overrides: in-cluster postgres (official image StatefulSet, emptyDir), redis, db-bootstrap Job, `pullPolicy: Never` with images loaded by `kind load` |
+| P3.3 | Plain manifests per service in `apps/<service>/` with **staging values**, identical on kind and staging (decision 22): Deployment (restricted securityContext, read-only root filesystem, probes, resources, topology spread, `envFrom: shop-settings`, the ECR image name with `IfNotPresent`), Service, ServiceAccount; PDB, NetworkPolicy, migration Job PreSync hook and ServiceMonitor as their tasks come. payments first (switch Oggy's file to staging values), then products, orders |
+| P3.4 | `envs/local/`: `shop-settings` ConfigMap (local values), in-cluster postgres (official image StatefulSet, emptyDir); `apps/redis`, `apps/db-bootstrap` Job; `scripts/kind-load.sh` (Claude): builds each image, tags it with the exact name in its manifest, `kind load`s it |
 | P3.5 | Namespace `shop` labeled with PSA `restricted`. Default-deny NetworkPolicies plus the allow matrix (PROJECT_GOAL §5.14) |
 | P3.6 | Kyverno + policies: verify images (Audit locally), restrict registries for `shop`, disallow `latest`, require limits. Kyverno CLI tests in `validate.yml` |
 | P3.7 | Monitoring: kube-prometheus-stack (Grafana with data-source links), Loki, Tempo, OTel Collector (OTLP traces → Tempo; container logs → Loki). Ephemeral storage |
 | P3.8 | Local auth and edge on kind: mock-oauth2-server + a Caddy local-edge Deployment (dev only), reached via `kubectl port-forward` |
-| P3.9 | `scripts/bootstrap-argocd.sh <env>`: installs Argo CD with Helm, applies the root app, prints how to get the initial password. `scripts/local-secrets.sh` |
-| P3.10 | GitOps repo `validate.yml`: helm lint, kubeconform, Kubescape, Kyverno CLI tests |
+| P3.9 | `scripts/bootstrap-argocd.sh <env>`: installs Argo CD from its official install manifest (pinned version), applies the root app, prints how to get the initial password. `scripts/local-secrets.sh` |
+| P3.10 | GitOps repo `validate.yml`: kubeconform, Kubescape, Kyverno CLI tests |
 
 **Done when**
 - All Argo CD apps are **Synced/Healthy**.
@@ -145,7 +145,7 @@ How we build the project described in [PROJECT_GOAL.md](PROJECT_GOAL.md). Each p
 
 **Teach:**
 - Pods, Deployments, Services; probes; PDBs.
-- Helm templating and values layering.
+- One set of manifests everywhere: what can and can't be identical between kind and EKS; settings via ConfigMap + `envFrom`; `kind load` + `IfNotPresent`.
 - Argo CD: sync, waves, hooks, self-heal, prune, app-of-apps.
 - PSA levels; NetworkPolicy default-deny.
 - Admission control (Kyverno).
@@ -154,7 +154,7 @@ How we build the project described in [PROJECT_GOAL.md](PROJECT_GOAL.md). Each p
 **Gotchas**
 - **Don't use Bitnami charts or images** (their catalog changed in 2025).
 - Promtail is end-of-life, so use the OTel Collector for logs.
-- kind images need `kind load docker-image` and a matching tag.
+- kind images need `kind load docker-image` under exactly the name and tag in the manifest, or the node tries ECR and fails with `ErrImagePull`.
 - An Argo CD hook Job needs `hook-delete-policy` or re-syncs will conflict.
 - Monitoring namespaces need `privileged` or `baseline` PSA (the collector reads host logs). Only `shop` is `restricted`.
 
@@ -173,7 +173,7 @@ How we build the project described in [PROJECT_GOAL.md](PROJECT_GOAL.md). Each p
 | P4.5 | `modules/data`: RDS PostgreSQL (§5.8 settings), parameter group (`rds.force_ssl=1`), security group allowing 5432 from the node/cluster security group only; Secrets Manager entries (redis, grafana, origin-verify) with KMS; IAM `rds-db:connect` policies per DB user |
 | P4.6 | `modules/alb`: internal ALB, security group, HTTP listener + path rules, target groups (ip, `/readyz`) |
 | P4.7 | `envs/staging`: wires the modules; backend config; `terraform.tfvars.example`; outputs for the handoff |
-| P4.8 | `infra.yml` workflow: `workflow_dispatch` with input `apply|destroy`, environment `staging` (approval), apply role; after apply, writes `envs/staging/infra-outputs.yaml` to the GitOps repo with the bot. PR plan job (plan role) posts the plan as a comment |
+| P4.8 | `infra.yml` workflow: `workflow_dispatch` with input `apply|destroy`, environment `staging` (approval), apply role; after apply, writes `envs/staging/` (the `shop-settings` ConfigMap and the TargetGroupBindings) to the GitOps repo with the bot. PR plan job (plan role) posts the plan as a comment |
 | P4.9 | `scripts/check-leftovers.sh` and `scripts/aws-down.sh` |
 | P4.10 | GitHub App `devsecops-shop-gitops-bot` (Contents: read & write on the GitOps repo only). App ID as a variable, private key as the **only** Actions secret |
 
@@ -205,11 +205,11 @@ How we build the project described in [PROJECT_GOAL.md](PROJECT_GOAL.md). Each p
 
 | ID | Task |
 |---|---|
-| P5.1 | `main.yml`: per changed service: build → trivy gate → push to ECR (ecr-push role) → Syft SBOM → `cosign sign` (keyless) + `cosign attest` (SBOM) → `actions/attest-build-provenance` → bot commits `sha-xxxxxxx` into `envs/staging/<svc>/values.yaml` (and `envs/local`) |
+| P5.1 | `main.yml`: per changed service: build → trivy gate → push to ECR (ecr-push role) → Syft SBOM → `cosign sign` (keyless) + `cosign attest` (SBOM) → `actions/attest-build-provenance` → bot commits `sha-xxxxxxx` into the image line of `apps/<svc>/deployment.yaml` (one place, used by kind and staging) |
 | P5.2 | Platform apps for staging: AWS Load Balancer Controller (TargetGroupBinding only), External Secrets (ClusterSecretStore with Pod Identity), Kyverno in **Enforce** with ECR credentials through Pod Identity |
 | P5.3 | Services on AWS: `DB_AUTH_MODE=iam`, token refresh on new connections, TLS to RDS (with the RDS CA bundle); ExternalSecrets for redis/grafana |
 | P5.4 | db-bootstrap Job (master secret via ESO) + Flyway migration Jobs (an init container generates the IAM token as `<svc>_owner`) as PreSync hooks |
-| P5.5 | TargetGroupBindings for products and orders, using ARNs from `infra-outputs.yaml` |
+| P5.5 | TargetGroupBindings for products and orders in `envs/staging/`, with the ARNs the infra workflow wrote |
 | P5.6 | `scripts/bootstrap-argocd.sh staging`: kubeconfig through SSO, install Argo CD, apply the root app |
 
 **Done when**
@@ -310,7 +310,7 @@ How we build the project described in [PROJECT_GOAL.md](PROJECT_GOAL.md). Each p
 
 **Session A (Phases 4–5, about 3–4 hours, ≈ $2–3)**
 1. Before starting: Phases 4–5 code merged; `plan` reviewed; PROGRESS.md says staging is **DOWN**.
-2. `aws sso login --profile shop-admin` → run the `infra.yml` **apply** (approve it in GitHub) → confirm `infra-outputs.yaml` was committed to the GitOps repo.
+2. `aws sso login --profile shop-admin` → run the `infra.yml` **apply** (approve it in GitHub) → confirm `envs/staging/` (settings + TargetGroupBindings) was committed to the GitOps repo.
 3. `scripts/bootstrap-argocd.sh staging` → watch Argo CD sync → check D7, D8, D9, D11.
 4. Set PROGRESS.md to staging **UP** (with the start time).
 5. **Before ending:** run the `infra.yml` **destroy** → `scripts/check-leftovers.sh` = zero → set PROGRESS.md to **DOWN**.

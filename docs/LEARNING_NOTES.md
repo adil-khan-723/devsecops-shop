@@ -353,6 +353,14 @@ Sessions so far: 2026-11-28 → 29 (Lessons 1, 1b–1e, the checkpoint and its r
 - **Argo CD objects:** an **Application** = "deploy this Git folder into this namespace and keep it so"; an **AppProject** = the rules Applications must follow (allowed repos, namespaces, resource kinds); **app of apps** = one root Application whose folder contains other Application files, so one `kubectl apply` bootstraps everything and adding an app is a commit. Sync waves order them; Argo CD needs a health check for Application objects for the waves to wait.
 - **CRD vs custom resource:** installing Argo CD adds the *kinds* Application/AppProject (CRDs); we write *objects* of those kinds, like we write Deployments, not the Deployment kind.
 
+
+## 28. Helm (taught, then dropped) and one set of manifests everywhere (P3.3, 2026-12-02)
+- **Why Helm exists:** 3 services × 2 environments = 6 near-copies of the same ~90-line manifest; a change (e.g. adding a ServiceAccount) must be made 6 times and one gets forgotten. Helm = template with blanks + values files → plain YAML; the cluster only ever sees ordinary objects. It is three things: template engine, package format (**chart**), release manager (**release** = one installed copy with a name, **revision** = each install/upgrade/rollback). With Argo CD, only the template engine is used; history and rollback come from Git.
+- **`Chart.yaml`** (the only Helm file taught): `apiVersion: v2` is Helm's file format, not a Kubernetes API; `version` is the chart's own SemVer and must be text (`version: 1` fails: YAML reads it as a number); `appVersion` is pointless for a chart shared by three apps.
+- **Decision 22 (Oggy):** no chart of our own. Plain manifests written with **staging values**, the same files on kind and on EKS.
+- **What can't be identical on kind and EKS** (because it only exists on AWS): the database (RDS lives inside the VPC and accepts only AWS-signed IAM tokens), the login issuer (Cognito), TargetGroupBinding/ExternalSecret (their kinds come from AWS-only controllers: "no matches for kind" on kind), image signature checks (signatures live in ECR). These go in `envs/<place>/`: one `shop-settings` ConfigMap (read with `envFrom`) + place-only objects.
+- **Same image name on kind as on AWS:** tag the laptop build with the exact ECR name, `kind load` it, use `imagePullPolicy: IfNotPresent`: the node finds it locally ("already present on machine") and never contacts ECR. Forget the load (or a different tag) → `ErrImagePull`. `Never` would also work on kind but would break on EKS, so `IfNotPresent` is the one value that works in both places.
+
 ---
 
 ## Misconceptions corrected (keep an eye on these)

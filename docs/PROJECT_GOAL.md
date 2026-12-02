@@ -345,7 +345,7 @@ Internal only (never routed by the gateway): `POST /internal/charge` (payments),
   - The state bucket is versioned, encrypted (SSE-KMS with the AWS-managed key, so no $1/month key), private, with block-public-access on.
   - Default tags on every resource: `Project=devsecops-shop`, `Env=staging`, `ManagedBy=terraform`.
   - Module layout and providers are pinned with a lock file.
-- **Infra → Kubernetes handoff:** after `apply`, the infra workflow writes the non-secret outputs into `envs/staging/infra-outputs.yaml` in the GitOps repo, using the GitOps bot. Outputs include target group ARNs, the RDS endpoint and DB resource names, and secret names. Argo CD picks them up from there. Kubernetes never reads Terraform state.
+- **Infra → Kubernetes handoff:** after `apply`, the infra workflow writes the non-secret outputs into `envs/staging/` in the GitOps repo as plain YAML, using the GitOps bot: the `shop-settings` ConfigMap (RDS endpoint, login issuer and client IDs) and the TargetGroupBindings (target group ARNs). Argo CD picks them up from there. Kubernetes never reads Terraform state.
 
 ### 5.11 CI: GitHub Actions and the DevSecOps toolchain
 - **What:** workflows in the app repo, using **OIDC to AWS** (no stored AWS keys).
@@ -379,7 +379,7 @@ Internal only (never routed by the gateway): `POST /internal/charge` (payments),
 | | Cosign (keyless) | signature proving "built by our main workflow" | enforced by Kyverno |
 | | SLSA provenance (`actions/attest-build-provenance`) | signed record of how and where the image was built | none (record) |
 | | GitOps bot | commits the new image tag to the GitOps repo | none |
-| **GitOps repo PR** | helm lint, kubeconform, Kubescape, Kyverno CLI tests | invalid or insecure manifests, policy regressions | fail |
+| **GitOps repo PR** | kubeconform, Kubescape, Kyverno CLI tests | invalid or insecure manifests, policy regressions | fail |
 | **Cluster** | Kyverno | unsigned or foreign images, `:latest`, missing limits | admission denied |
 | **After deploy** (manual) | OWASP ZAP (baseline + API scan from OpenAPI) | running-app issues: headers, info leaks, injection | fail on High |
 | **Repo hygiene** | Dependabot, SHA-pinned actions, minimal `permissions:`. GitHub repo settings stay at defaults (no rulesets or Scorecard; decision 2026-11-29 in PROGRESS.md). GitHub's defaults for new public repos still give secret scanning + push protection | stale dependencies, hijacked actions | n/a |
@@ -387,15 +387,22 @@ Internal only (never routed by the gateway): `POST /internal/charge` (payments),
 - **Unfixed CVEs:** reported in the Security tab, assessed and mitigated, and exceptions go in `.trivyignore` **with a reason and an expiry date**.
 - **Repos are public:** CodeQL, code scanning and artifact attestations are free for public repos. No secrets are in Git by design.
 
-### 5.12 CD: GitOps with Argo CD and Helm
+### 5.12 CD: GitOps with Argo CD and plain manifests
 - **What:**
   - **Argo CD** runs in the cluster and continuously makes the cluster match the **GitOps repo**.
-  - **Helm** provides one shared chart (`charts/service`), plus small values files per service and per environment.
+  - **Our services are plain Kubernetes YAML**, one folder per service (`apps/<service>/`), written with **staging values** and **identical on kind and on staging**. No chart of our own, no templating (decision 22).
+  - **Only what physically differs per place lives in `envs/<place>/`:**
+    - a non-secret settings ConfigMap `shop-settings` (database host, DB auth mode, TLS mode, login issuer, keys URL, client IDs), which the services read with `envFrom`;
+    - **staging only:** TargetGroupBindings, ExternalSecrets, the Kyverno signature policy in Enforce mode. The infra workflow writes the settings and target group ARNs from Terraform outputs;
+    - **local only:** in-cluster Postgres, the mock login server, the local edge. DB passwords are Secrets created by `scripts/local-secrets.sh`.
+  - **Images:** the same ECR name everywhere (`<registry>/shop/<service>:sha-xxxxxxx`, `imagePullPolicy: IfNotPresent`). On kind, the image is built on the laptop, tagged with that exact name and copied into the nodes with `kind load`, so nothing is pulled (tested 2026-12-02: "already present on machine"; without the load → `ErrImagePull`).
+  - **Third-party tools** (Kyverno, External Secrets, LB controller, monitoring) are deployed by Argo CD from their **official Helm charts**. We write only the Argo CD Application and its settings; Helm runs inside Argo CD. Argo CD itself is installed from its official install manifest.
 - **Why:**
   - **Pull model:** CI never holds cluster credentials.
   - Git history is the deploy history.
   - Rollback = `git revert`.
   - Self-heal undoes manual changes.
+  - **Plain YAML:** the file in Git is exactly what the cluster receives, with no template layer to learn or debug. Trade-off: the shared parts (securityContext, probes, spread rule) are repeated in each service, so a change must be made in every service. Kyverno policies and kubeconform in CI catch a service that misses one.
 - **Key settings:**
   - App-of-apps: a root Application → platform apps → workload apps, ordered with **sync waves**:
     1. ESO, LB controller, Kyverno + policies
@@ -404,14 +411,13 @@ Internal only (never routed by the gateway): `POST /internal/charge` (payments),
   - Staging uses **auto-sync with `selfHeal` and `prune`**.
   - Image tags look like `sha-<7-char git sha>`. **Never `latest`.**
   - **Argo CD itself** is installed by `scripts/bootstrap-argocd.sh`, run from Oggy's laptop once per environment. This keeps CI out of the cluster.
-- **What the shared chart renders:**
-  - Deployment: 2 replicas, restricted securityContext, read-only root filesystem, resource requests and limits, liveness/readiness probes, topology spread across nodes.
+- **What each service folder (`apps/<service>/`) holds:**
+  - Deployment: 2 replicas, restricted securityContext, read-only root filesystem, resource requests and limits, liveness/readiness probes, topology spread across nodes, settings from `shop-settings` via `envFrom`.
   - Service, ServiceAccount, PodDisruptionBudget.
   - NetworkPolicy.
-  - ExternalSecret.
-  - TargetGroupBinding (exposed services only).
   - Migration Job hook (when the service has migrations).
   - ServiceMonitor.
+  - ExternalSecrets and TargetGroupBindings are **not** here: they only exist on AWS, so they live in `envs/staging/`.
 
 ### 5.13 Supply chain & admission control
 - **What:** every image is scanned, given an SBOM, **signed with Cosign (keyless)** and given SLSA provenance. **Kyverno** only admits signed images from our ECR into namespace `shop`.
@@ -420,7 +426,7 @@ Internal only (never routed by the gateway): `POST /internal/charge` (payments),
   - Keyless signing identity: issuer `https://token.actions.githubusercontent.com`, subject = our `main` workflow.
   - Kyverno also rewrites the image tag to its digest, so a tag can't be swapped after verification.
   - Kyverno needs ECR read access through Pod Identity.
-  - Local (kind) runs the policies in **Audit** mode, because local images are unsigned. Staging runs **Enforce**.
+  - The signature policy exists **only on staging** (`envs/staging/`, Enforce), because images loaded into kind are unsigned. The other policies (only our registry, no `latest`, limits required) are the same on both.
   - At build time, use whichever Kyverno image-verification policy type is current.
 
 ### 5.14 Kubernetes security
@@ -458,7 +464,7 @@ Internal only (never routed by the gateway): `POST /internal/charge` (payments),
 | Env | Where | Purpose | Differences from staging |
 |---|---|---|---|
 | **local-compose** | docker-compose on Oggy's laptop | Fast app development and the first end-to-end demo | Mock OIDC server (`mock-oauth2-server`) instead of Cognito. A Caddy "local edge" routes requests instead of CloudFront + API Gateway. Password DB auth. All-in-one Grafana. Services still verify JWTs |
-| **local-kind** | kind cluster on the laptop, Argo CD, the GitOps repo `envs/local` | Learn Kubernetes, Helm, GitOps, NetworkPolicy, Kyverno and observability **for free** | In-cluster Postgres (official image), local secrets created by a script, Kyverno in Audit mode, images loaded with `kind load` |
+| **local-kind** | kind cluster on the laptop, Argo CD, the GitOps repo: the same `apps/` manifests as staging + `envs/local` | Learn Kubernetes, GitOps, NetworkPolicy, Kyverno and observability **for free** | Only `envs/local` differs: the `shop-settings` values (password DB auth, mock login server), in-cluster Postgres (official image), DB passwords created by a script, no image-signature policy. Images built on the laptop and loaded with `kind load` under the staging (ECR) name |
 | **staging** | AWS ap-south-1, **ephemeral** | The real thing for the AWS sessions | Full design as described above |
 
 The services support `DB_AUTH_MODE=iam|password` and a configurable OIDC issuer, so the **same images** run in every environment.
@@ -603,11 +609,12 @@ Two repos, deliberately: **CI watches the app repo; Argo CD watches the GitOps r
 └── devsecops-shop-gitops/              ← REPO 2 (public): what runs in the cluster
     ├── .github/workflows/validate.yml
     ├── bootstrap/root-app.yaml         app-of-apps
-    ├── charts/service/                 shared Helm chart
-    ├── platform/                       aws-load-balancer-controller, external-secrets,
-    │                                   kyverno (+ policies), monitoring (prometheus, loki, tempo, otel-collector)
-    ├── apps/{products,orders,payments,redis,db-bootstrap}/values.yaml
-    └── envs/{local,staging}/           per-env overrides, image tags, infra-outputs.yaml (staging)
+    ├── platform/                       Argo CD Applications for the official charts: aws-load-balancer-controller,
+    │                                   external-secrets, kyverno (+ policies), monitoring (prometheus, loki, tempo, otel-collector)
+    ├── apps/{products,orders,payments,redis,db-bootstrap}/   plain manifests, identical everywhere (image tags live here)
+    └── envs/{local,staging}/           shop-settings ConfigMap + objects for that place only
+                                        (staging: TargetGroupBindings, ExternalSecrets, signature policy, written partly by the infra workflow;
+                                         local: Postgres, mock login server, local edge)
 ```
 
 ---
@@ -637,3 +644,4 @@ Two repos, deliberately: **CI watches the app repo; Argo CD watches the GitOps r
 | 19 | 2026-11-29 | No PVCs / EBS; ephemeral observability storage | No orphaned volumes or costs after destroy | EBS CSI with persistent volumes |
 | 20 | 2026-11-29 | Avoid Bitnami charts/images; use official images | Bitnami's free catalog changed in 2025 | Bitnami PostgreSQL/Redis charts |
 | 21 | 2026-12-02 | EKS starts one minor version behind (1.36) and is upgraded to 1.37 with the app live (D13) | Oggy wants to learn cluster upgrades, a routine platform job: deprecations, version skew, control plane → nodes → add-ons, PDBs and drains. kind already runs 1.37, so the app is tested on the target version first, as a real team would | Starting on the newest version (no upgrade to practise); 1.35 → 1.37 in two hops (kubectl 1.37 is out of the ±1 skew for 1.35, and twice the time and cost) |
+| 22 | 2026-12-02 | **No Helm chart of our own: plain manifests with staging values, identical on kind and staging** (Oggy's decision). Per-place differences only in `envs/<place>/`: one `shop-settings` ConfigMap + objects that exist in one place only. Same ECR image name everywhere (kind gets it via `kind load` + `IfNotPresent`). Third-party tools still come from their official charts, deployed by Argo CD | Fewer layers: the file in Git is what the cluster gets, and every service runs on kind for free before AWS | Shared Helm chart with values per service and per environment (taught up to `Chart.yaml`, then dropped); staging-only manifests with kind running only the AWS-free parts (option A: products/orders would first run on AWS, debugged at about $0.50/hour); Kustomize overlays |
