@@ -76,6 +76,14 @@ KIND_CONTEXT=kind-shop
 KIND_SECRETS=(
   "redis:password:redis_password"
   "postgres:password:postgres_password"
+  # One Secret per database role (name = role, with _ → -), so each pod mounts
+  # only its own: products pods products-app, the products migration Job
+  # products-owner, db-bootstrap all four. Staging has none of these: the roles
+  # log in with IAM tokens there.
+  "products-owner:password:products_owner_password"
+  "products-app:password:products_app_password"
+  "orders-owner:password:orders_owner_password"
+  "orders-app:password:orders_app_password"
 )
 
 if [[ $kind == true ]]; then
