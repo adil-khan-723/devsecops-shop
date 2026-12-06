@@ -1,7 +1,7 @@
 # checkov:skip=CKV_DOCKER_2:one-shot Job that runs to completion; nothing to health-check
 FROM flyway/flyway:13.13.0-alpine@sha256:ebea270d71794bf0fd2bd4d0282dd12be324d0efc0a55a81c0f654180591c124 AS flyway
 
-FROM eclipse-temurin:25-jre-alpine-3.24@sha256:69c2a26e9894016e274c880fa542956d005b3755f84db765145185e87405bd89
+FROM eclipse-temurin:27-jre-alpine-3.24@sha256:51f686a5322c0b762dff27e8e94b4b6582d7e71321d3a23b1f3c53b4078aabc5
 
 RUN apk upgrade --no-cache \
  && apk add --no-cache bash~5.3
