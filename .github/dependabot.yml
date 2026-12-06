@@ -50,7 +50,11 @@ updates:
         update-types: [minor, patch]
 
   - package-ecosystem: docker # FROM lines (tag + digest) in each Dockerfile
-    directories: [/services/payments, /services/products, /services/orders, /frontend]
+    # The db images (decision 24) too. Their apk packages are pinned with ~ (any newer
+    # Alpine revision of the same version); Dependabot can't bump those, see PROGRESS.
+    directories:
+      [/services/payments, /services/products, /services/orders, /frontend,
+       /db/bootstrap, /services/products/migrations, /services/orders/migrations]
     schedule: { interval: weekly, day: monday }
     cooldown: { default-days: 7 }
     commit-message: { prefix: build, include: scope }

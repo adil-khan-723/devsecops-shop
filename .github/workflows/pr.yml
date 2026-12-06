@@ -7,7 +7,7 @@
 #              (dependency review is left out: it needs the repo's dependency graph,
 #              which is off; see docs/PROGRESS.md "Known issues")
 #   IaC       checkov: Dockerfiles, OpenAPI, Terraform/Kubernetes once they exist
-#   images     hadolint + docker build (no push) + trivy image, per service
+#   images     hadolint + docker build (no push) + trivy image, per service and db image
 #   other      squawk (changed migrations), redocly (API contracts), actionlint + zizmor (workflows)
 #
 # The gate for vulnerabilities is "fixable High/Critical": --ignore-unfixed, plus
@@ -246,6 +246,10 @@ jobs:
           - { service: products, context: services/products }
           - { service: orders, context: services/orders }
           - { service: frontend, context: frontend }
+          # db images (decision 24): SQL baked into small one-shot Job images
+          - { service: db-bootstrap, context: db/bootstrap }
+          - { service: products-migrations, context: services/products/migrations }
+          - { service: orders-migrations, context: services/orders/migrations }
     env:
       SERVICE: ${{ matrix.service }}
       CONTEXT: ${{ matrix.context }}
