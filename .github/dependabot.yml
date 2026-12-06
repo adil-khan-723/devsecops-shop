@@ -55,6 +55,11 @@ updates:
     directories:
       [/services/payments, /services/products, /services/orders, /frontend,
        /db/bootstrap, /services/products/migrations, /services/orders/migrations]
+    ignore:
+      # Java stays on the LTS line (25). Dependabot would propose every feature
+      # release (26, 27, ...); move to the next LTS by hand.
+      - dependency-name: eclipse-temurin
+        update-types: [version-update:semver-major]
     schedule: { interval: weekly, day: monday }
     cooldown: { default-days: 7 }
     commit-message: { prefix: build, include: scope }
