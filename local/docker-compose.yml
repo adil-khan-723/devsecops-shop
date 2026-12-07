@@ -155,7 +155,7 @@ services:
   # ------------------------------------------- login, front door, telemetry
   idp:
     # Stands in for Cognito locally: OIDC login page, tokens shaped like Cognito's.
-    image: ghcr.io/navikt/mock-oauth2-server:7.0.2@sha256:95966a61e512c003daa3c884623665c2bbf04f46f85ce97d7ee659384d804202
+    image: ghcr.io/navikt/mock-oauth2-server:8.0.0@sha256:f328413d1b49414f3b2b2445e1c8b6aecd1c1ede27a57f8fbaba79f469d5b5d8
     environment:
       JSON_CONFIG_PATH: /config/idp.json
     volumes:
