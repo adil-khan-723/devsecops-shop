@@ -66,7 +66,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.13.1 # same as the Dockerfile
           cache: npm
@@ -84,7 +84,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.13.10 # same as scripts/install-tools.sh and the Dockerfile
           checksum: bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c
@@ -105,7 +105,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.13.1
           cache: npm
@@ -136,7 +136,7 @@ jobs:
       # PRs from forks get a read-only token (good), so they can't upload: skip there.
       - name: upload to the Security tab
         if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: ${{ runner.temp }}/gitleaks.sarif
           category: gitleaks
@@ -165,7 +165,7 @@ jobs:
         run: jq '(.runs[].results) |= map(select((.suppressions // []) == []))' "$RUNNER_TEMP/semgrep.sarif" > "$RUNNER_TEMP/semgrep.open.sarif"
       - name: upload to the Security tab
         if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: ${{ runner.temp }}/semgrep.open.sarif
           category: semgrep
@@ -197,7 +197,7 @@ jobs:
           trivy convert --format table --exit-code 1 "$RUNNER_TEMP/trivy-fs.json"
       - name: upload to the Security tab
         if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: ${{ runner.temp }}/trivy-fs.sarif
           category: trivy-fs
@@ -225,7 +225,7 @@ jobs:
         run: jq '(.runs[].results) |= map(select((.suppressions // []) == []))' "$RUNNER_TEMP/checkov.sarif" > "$RUNNER_TEMP/checkov.open.sarif"
       - name: upload to the Security tab
         if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: ${{ runner.temp }}/checkov.open.sarif
           category: checkov
@@ -275,7 +275,7 @@ jobs:
           trivy convert --format table --exit-code 1 "$RUNNER_TEMP/trivy-image.json"
       - name: upload to the Security tab
         if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: ${{ runner.temp }}/trivy-image.sarif
           category: trivy-image-${{ matrix.service }}
